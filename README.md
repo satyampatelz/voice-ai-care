@@ -11,6 +11,20 @@ Patient care coordination for small hospitals and clinics in Bharat. Staff add a
 
 Four sample patients are seeded so testing can start immediately.
 
+## ▶ Run on your laptop (Windows)
+
+A standalone laptop version is in the [`laptop/`](laptop/) folder — pure Python, no pip installs, runs fully on your own laptop.
+
+1. Click the green **Code** button above → **Download ZIP**.
+2. Extract the ZIP to a folder (for example `Downloads\voice-ai-care`).
+3. Open the **`laptop`** folder inside it.
+4. Double-click **setup.bat** once (it only checks Python is installed — you need Python 3.10+ from https://www.python.org/downloads/, tick **"Add Python to PATH"**).
+5. Double-click **run.bat** and keep that window open.
+6. Your browser opens **http://127.0.0.1:8765** — login with the demo Doctor ID above and test.
+7. To stop: close the run.bat window (or press `Ctrl+C` in it).
+
+Your data is saved in `laptop\voicecare.db` (created on first run). Delete it to start fresh. Full laptop guide: [`laptop/README.md`](laptop/README.md).
+
 ## What works
 
 - Two logins: Doctor (Hospital ID + password) and Staff (mobile + OTP). Staff never needs the doctor's password.
