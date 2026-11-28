@@ -1,0 +1,102 @@
+@import url('https://fonts.googleapis.com/css2?family=Baloo+2:wght@500;600;700;800&family=Nunito:wght@400;600;700;800&display=swap');
+@import "tailwindcss";
+@import "tailwindcss-safe-area";
+
+@theme {
+  --text-xs: 12px;
+  --text-xs--line-height: 16px;
+  --text-sm: 14px;
+  --text-sm--line-height: 20px;
+  --text-base: 16px;
+  --text-base--line-height: 24px;
+  --text-lg: 18px;
+  --text-lg--line-height: 28px;
+  --text-xl: 20px;
+  --text-xl--line-height: 28px;
+  --text-2xl: 24px;
+  --text-2xl--line-height: 32px;
+  --text-3xl: 30px;
+  --text-3xl--line-height: 36px;
+  --font-display: "Baloo 2", "Nunito", system-ui, sans-serif;
+  --font-sans: "Nunito", system-ui, sans-serif;
+}
+
+:root {
+  color-scheme: light;
+  --bg: #eefaf5;
+  --surface: #ffffff;
+  --text: #10312b;
+  --dim: #5b7268;
+  --border: #d7ece2;
+  --accent: #0f766e;
+  --accent-2: #0ea5a4;
+  --amber: #f59e0b;
+  --danger: #dc2626;
+  --danger-bg: #fef2f2;
+  --radius: 16px;
+  --space-surface: var(--surface);
+  --space-surface-alt: #f4fbf7;
+  --space-muted: var(--dim);
+  --space-border: var(--border);
+  --space-accent: var(--accent);
+}
+
+body {
+  font-family: var(--font-sans);
+  background:
+    radial-gradient(1200px 500px at 110% -10%, rgba(45, 212, 191, 0.25), transparent 60%),
+    radial-gradient(900px 420px at -10% 0%, rgba(245, 158, 11, 0.14), transparent 55%),
+    linear-gradient(180deg, #f2fbf6 0%, #e9f7ef 100%);
+  background-attachment: fixed;
+  color: var(--text);
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.glass-card {
+  background: rgba(255, 255, 255, 0.88);
+  backdrop-filter: blur(10px);
+  border: 1px solid rgba(255, 255, 255, 0.9);
+  box-shadow: 0 10px 30px rgba(13, 84, 66, 0.10), 0 2px 6px rgba(13, 84, 66, 0.06);
+  border-radius: 20px;
+}
+
+.hero-gradient {
+  background: linear-gradient(120deg, #0b5e52 0%, #0f766e 45%, #14b8a6 80%, #2dd4bf 100%);
+}
+
+.btn-primary {
+  background: linear-gradient(120deg, #0f766e, #14b8a6);
+  color: #fff;
+  box-shadow: 0 8px 20px rgba(15, 118, 110, 0.35);
+}
+
+.btn-amber {
+  background: linear-gradient(120deg, #d97706, #f59e0b);
+  color: #fff;
+  box-shadow: 0 8px 20px rgba(217, 119, 6, 0.30);
+}
+
+.chip {
+  border-radius: 999px;
+  padding: 2px 10px;
+  font-size: 12px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* Phone tap targets: comfortable, big buttons for clinic staff. */
+@layer base {
+  button, [role="button"], select, summary, input:not([type="checkbox"], [type="radio"]) {
+    min-height: 2.75rem;
+  }
+  input[type="checkbox"] {
+    width: 1.4rem;
+    height: 1.4rem;
+    accent-color: var(--accent);
+  }
+}
