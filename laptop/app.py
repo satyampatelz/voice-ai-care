@@ -1252,10 +1252,19 @@ async function selectPatient(id){
   try{history.replaceState(null,'','?patient='+encodeURIComponent(d.patient.patient_id))}catch(e){}
   if(window.innerWidth<=900){$('patientDetailPanel').scrollIntoView({behavior:'smooth',block:'start'})}
 }
+async function loadPatients(){
+  let d=await api('/api/patients');
+  PATIENTS=d.patients||[];
+  fillPatientSelects();
+  renderPatients();
+}
 function renderPatients(){
   let box=$('patientSplitList');if(!box)return;
   if(!PATIENTS.length){box.innerHTML='<div class="empty"><b>No patients yet</b>Add your first patient to start reminders, messages and calls.<br><button class="btn small green" style="margin-top:12px" onclick="showPage(\'addpatient\')">+ Add New Patient</button></div>';return}
-  box.innerHTML=PATIENTS.map(p=>'<button class="prow'+(SELECTED_ID===p.id?' on':'')+'" data-pid="'+p.id+'" onclick="selectPatient('+p.id+')"><div class="avatar">'+initials(p.name)+'</div><div style="flex:1;min-width:0"><div class="pname">'+esc(p.name)+'</div><div class="psub"><span class="pid-label">'+esc(p.patient_id)+'</span><span class="badge grey">'+esc(p.disease||'—')+'</span><span>Age '+p.age+'</span></div></div><span class="dot '+(p.messages_off?'off':'on')+'" title="'+(p.messages_off?'Messages OFF':'Messages ON')+'"></span></button>').join('');
+  let q=(($('searchBox')||{}).value||'').trim().toLowerCase();
+  let list=q?PATIENTS.filter(p=>((p.patient_id||'')+' '+(p.name||'')+' '+(p.mobile||'')+' '+(p.disease||'')).toLowerCase().indexOf(q)>=0):PATIENTS;
+  if(!list.length){box.innerHTML='<div class="empty"><b>No patient matches your search</b>Try a Patient ID, name or disease.</div>';return}
+  box.innerHTML=list.map(p=>'<button class="prow'+(SELECTED_ID===p.id?' on':'')+'" data-pid="'+p.id+'" onclick="selectPatient('+p.id+')"><div class="avatar">'+initials(p.name)+'</div><div style="flex:1;min-width:0"><div class="pname">'+esc(p.name)+'</div><div class="psub"><span class="pid-label">'+esc(p.patient_id)+'</span><span class="badge grey">'+esc(p.disease||'—')+'</span><span>Age '+p.age+'</span></div></div><span class="dot '+(p.messages_off?'off':'on')+'" title="'+(p.messages_off?'Messages OFF':'Messages ON')+'"></span></button>').join('');
 }
 function fillPatientSelects(){
   let opts=PATIENTS.map(p=>'<option value="'+p.id+'">'+esc(p.patient_id)+' — '+esc(p.name)+'</option>').join('');
