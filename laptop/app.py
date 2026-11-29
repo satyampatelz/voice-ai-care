@@ -634,6 +634,11 @@ a{color:var(--teal)}
 @keyframes fadeRise{from{opacity:0;transform:translateY(24px)}to{opacity:1;transform:none}}
 @keyframes heroReveal{from{opacity:0;transform:translateY(22px);letter-spacing:.015em}to{opacity:1;transform:none;letter-spacing:-.01em}}
 @keyframes silkFlow{0%{background-position:0% 0%,100% 0%,50% 100%,80% 100%,0% 0%}50%{background-position:22% 14%,78% 20%,58% 86%,64% 84%,100% 100%}100%{background-position:0% 0%,100% 0%,50% 100%,80% 100%,0% 0%}}
+@keyframes nameFlow{0%{background-position:0% 50%}50%{background-position:100% 50%}100%{background-position:0% 50%}}
+@keyframes nameReveal{from{opacity:0;letter-spacing:.34em;transform:translateY(6px)}to{opacity:1;letter-spacing:.22em;transform:none}}
+@keyframes nameRevealSide{from{opacity:0;letter-spacing:.3em;transform:translateY(5px)}to{opacity:1;letter-spacing:.2em;transform:none}}
+@keyframes badgeFloat{0%,100%{transform:translateY(0);box-shadow:0 8px 24px rgba(124,58,237,.32)}50%{transform:translateY(-3px);box-shadow:0 0 24px rgba(168,85,247,.45),0 12px 30px rgba(45,212,191,.22)}}
+@keyframes glowDrift{0%{transform:translate(-6%,-4%) scale(1);opacity:.5}50%{transform:translate(6%,5%) scale(1.12);opacity:.78}100%{transform:translate(-6%,-4%) scale(1);opacity:.5}}
 .eyebrow{display:block;font-size:11px;letter-spacing:.22em;text-transform:uppercase;color:var(--muted);font-weight:600;margin:0 0 14px}
 .eyebrow.violet{color:#C084FC}
 .serif{font-family:var(--serif);font-weight:500;letter-spacing:.01em}
@@ -646,16 +651,18 @@ a{color:var(--teal)}
  radial-gradient(80% 80% at 70% 90%,rgba(37,99,235,.2) 0%,transparent 60%),
  linear-gradient(145deg,#1B1030 0%,#0B0B12 46%,#06231F 100%);
  background-size:170% 170%,170% 170%,170% 170%,170% 170%,220% 220%;animation:silkFlow 22s ease-in-out infinite}
-.silk::after{content:"";position:absolute;inset:0;background:radial-gradient(rgba(192,132,252,.5) 1px,transparent 1.4px);background-size:14px 14px;opacity:.10;mask-image:linear-gradient(135deg,#000 0%,transparent 55%);-webkit-mask-image:linear-gradient(135deg,#000 0%,transparent 55%);pointer-events:none}
+.silk::after{content:"";position:absolute;inset:0;z-index:0;background:radial-gradient(rgba(192,132,252,.5) 1px,transparent 1.4px);background-size:14px 14px;opacity:.10;mask-image:linear-gradient(135deg,#000 0%,transparent 55%);-webkit-mask-image:linear-gradient(135deg,#000 0%,transparent 55%);pointer-events:none}
+.silk::before{content:"";position:absolute;z-index:0;width:72%;height:62%;left:6%;top:16%;background:radial-gradient(closest-side,rgba(168,85,247,.34),rgba(45,212,191,.16) 55%,transparent 76%);filter:blur(32px);pointer-events:none;animation:glowDrift 16s ease-in-out infinite;will-change:transform,opacity}
+.authhero>*,.hero-card>*{position:relative;z-index:1}
 /* ---------- Auth ---------- */
 .authwrap{position:relative;z-index:2;max-width:1500px;margin:0 auto;padding:0 0 88px}
 .authsplit{display:grid;grid-template-columns:1.08fr .92fr;min-height:100vh}
 .authhero{padding:88px 72px;display:flex;flex-direction:column;justify-content:space-between;gap:56px}
 .authhero .brandline{display:flex;align-items:center;gap:16px}
-.logo-badge{width:56px;height:56px;border-radius:16px;background:linear-gradient(145deg,var(--violet),var(--teal2));display:grid;place-items:center;border:1px solid rgba(255,255,255,.18);flex:0 0 auto}
-.brandline b{font-size:15px;letter-spacing:.22em;text-transform:uppercase;font-weight:700}
+.logo-badge{width:56px;height:56px;border-radius:16px;background:linear-gradient(145deg,var(--violet),var(--teal2));display:grid;place-items:center;border:1px solid rgba(255,255,255,.18);flex:0 0 auto;animation:badgeFloat 5s ease-in-out infinite;will-change:transform,box-shadow}
+.brandline b{font-size:15px;letter-spacing:.22em;text-transform:uppercase;font-weight:700;background:linear-gradient(92deg,#FFFFFF 0%,#E9D5FF 30%,#C084FC 55%,#5EEAD4 85%,#FFFFFF 100%);background-size:200% 100%;-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;color:transparent;animation:nameReveal .9s cubic-bezier(.22,.61,.36,1) both,nameFlow 7s ease-in-out 1s infinite}
 .brandline small{display:block;color:var(--muted);letter-spacing:.14em;text-transform:uppercase;font-size:10px;margin-top:3px}
-.authhero h1{font-size:clamp(44px,5vw,72px);font-weight:420;line-height:1.05;letter-spacing:-.02em;margin:0 0 26px;max-width:640px;animation:heroReveal 1.05s cubic-bezier(.22,.61,.36,1) both}
+.authhero h1{font-size:clamp(44px,5vw,72px);font-weight:420;line-height:1.05;letter-spacing:-.02em;margin:0 0 26px;max-width:640px;background:linear-gradient(92deg,#FFFFFF 0%,#EDE9FE 42%,#C4B5FD 72%,#99F6E4 92%,#FFFFFF 100%);background-size:200% 100%;-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;color:transparent;animation:heroReveal 1.05s cubic-bezier(.22,.61,.36,1) both,nameFlow 9s ease-in-out 1.2s infinite}
 .authhero .brandline{animation:fadeRise .8s cubic-bezier(.22,.61,.36,1) both}
 .authhero .sig{animation:fadeRise .8s .35s cubic-bezier(.22,.61,.36,1) both}
 .authcard>h2,.authcard>.sub{animation:fadeRise .7s cubic-bezier(.22,.61,.36,1) both}
@@ -691,7 +698,7 @@ a{color:var(--teal)}
 .side{position:sticky;top:0;height:100vh;padding:34px 22px;background:#08080A;border-right:1px solid var(--line);display:flex;flex-direction:column;gap:4px}
 .side .brand{display:flex;gap:14px;align-items:center;padding:2px 8px 28px;border-bottom:1px solid var(--line);margin-bottom:22px}
 .side .brand .logo-badge{width:44px;height:44px;border-radius:12px}
-.side h2{margin:0;font-size:14px;letter-spacing:.2em;text-transform:uppercase;font-weight:700}
+.side h2{margin:0;font-size:14px;letter-spacing:.2em;text-transform:uppercase;font-weight:700;background:linear-gradient(92deg,#FFFFFF 0%,#E9D5FF 30%,#C084FC 55%,#5EEAD4 85%,#FFFFFF 100%);background-size:200% 100%;-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;color:transparent;animation:nameRevealSide .9s cubic-bezier(.22,.61,.36,1) both,nameFlow 8s ease-in-out 1s infinite}
 .side small{color:var(--faint);letter-spacing:.14em;text-transform:uppercase;font-size:9.5px}
 .navbtn{display:flex;align-items:center;gap:12px;width:100%;text-align:left;border:0;background:transparent;color:var(--muted);padding:13px 12px 13px 16px;border-left:2px solid transparent;font-size:11.5px;letter-spacing:.16em;text-transform:uppercase;font-weight:650;cursor:pointer;transition:color .3s,border-color .3s,background .3s,padding-left .3s;min-height:46px;font-family:var(--sans)}
 .navbtn svg{flex:0 0 auto;opacity:.75;transition:transform .3s,opacity .3s}
@@ -859,7 +866,7 @@ details summary{color:#C084FC}
 ::-webkit-scrollbar-track{background:#0A0A0D}
 ::-webkit-scrollbar-thumb{background:#2A2A31;border-radius:8px;border:2px solid #0A0A0D}
 ::-webkit-scrollbar-thumb:hover{background:#4B2A6B}
-.hero-card h3{background:linear-gradient(92deg,#F5F3FF 20%,#D8B4FE 55%,#5EEAD4 90%);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent}
+.hero-card h3{background:linear-gradient(92deg,#F5F3FF 0%,#D8B4FE 35%,#5EEAD4 70%,#F5F3FF 100%);background-size:200% 100%;-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;color:transparent;animation:heroReveal 1s .1s cubic-bezier(.22,.61,.36,1) both,nameFlow 8s ease-in-out 1.2s infinite}
 @media (prefers-reduced-motion:reduce){
  *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}
 }
