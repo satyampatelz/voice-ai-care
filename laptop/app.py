@@ -362,7 +362,7 @@ class Handler(BaseHTTPRequestHandler):
                 h = conn.execute("SELECT * FROM hospitals WHERE lower(mobile)=? OR lower(email)=? OR hospital_id=?", (ident,ident,ident)).fetchone()
                 if not h: return self.send_json({"error":"No hospital found with that mobile/email/ID."},404)
                 otp = make_otp(conn, "forgot", ident)
-                return self.send_json({"ok":True,"otp_shown":otp,"message":f"Your OTP is {otp} ({OTP_NOTE})"})
+                return self.send_json({"ok":True,"otp_shown":otp,"hospital_id":h["hospital_id"],"message":f"Your Hospital ID is {h['hospital_id']}. Your OTP is {otp} ({OTP_NOTE})"})
             if path == "/api/forgot/reset":
                 ident=(body.get("identifier") or "").strip().lower()
                 err = password_ok(body.get("new_password") or "")
@@ -860,7 +860,8 @@ details summary{color:#C084FC}
       <p class="muted small" id="newHospitalHint" style="margin-top:8px">New hospital? <a href="#" onclick="showAuth('register');return false" style="color:#C084FC;font-weight:650">Create account below</a></p>
     </div>
     <div id="authForgot" class="hidden">
-      <label>Mobile / Email / Hospital ID</label><input id="f_id">
+      <p class="muted small" style="margin:0 0 10px">Forgot your Hospital ID? Enter your Gmail or mobile number — your Hospital ID and OTP will be sent.</p>
+      <label>Gmail / Mobile Number (or Hospital ID)</label><input id="f_id">
       <button class="btn alt" onclick="forgotReq()">Send OTP</button>
       <div class="ok" id="forgotOtpMsg"></div>
       <label>OTP</label><input id="f_otp" placeholder="4-digit OTP">
