@@ -128,11 +128,25 @@ def hash_pw(pw, salt):
     return hashlib.sha256(((salt or "") + ":" + (pw or "")).encode("utf-8")).hexdigest()
 
 def password_ok(pw):
-    if len(pw or "") < 10: return "Password must be at least 10 characters."
-    if len(re.findall(r"[A-Z]",pw)) < 3: return "Password needs at least 3 capital letters."
-    if len(re.findall(r"[a-z]",pw)) < 3: return "Password needs at least 3 small letters."
-    if len(re.findall(r"[0-9]",pw)) < 2: return "Password needs at least 2 digits."
-    if len(re.findall(r"[^A-Za-z0-9]",pw)) < 2: return "Password needs at least 2 special characters (like @ # $)."
+    """Doctor password rule: at least 2 capital letters, 2 small letters,
+    2 numbers and 2 special characters. Returns an error naming what is
+    missing, or None when the password is OK. (Staff passwords do NOT use
+    this rule — doctor only.)"""
+    pw = pw or ""
+    counts = [
+        (len(re.findall(r"[A-Z]", pw)), "capital letter"),
+        (len(re.findall(r"[a-z]", pw)), "small letter"),
+        (len(re.findall(r"[0-9]", pw)), "number"),
+        (len(re.findall(r"[^A-Za-z0-9]", pw)), "special character"),
+    ]
+    missing = []
+    for have, name in counts:
+        if have < 2:
+            need = 2 - have
+            missing.append(f"{need} {'more ' if have else ''}{name}{'s' if need > 1 else ''}")
+    if missing:
+        joined = ", ".join(missing[:-1]) + (" and " if len(missing) > 1 else "") + missing[-1]
+        return f"Password is not strong enough. Add {joined}."
     return None
 
 SERIOUS_WORDS = ["bukhar","fever","dard","pain","saans","breath","bleeding","khoon",
@@ -351,9 +365,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"ok":True,"otp_shown":otp,"message":f"Your OTP is {otp} ({OTP_NOTE})"})
             if path == "/api/forgot/reset":
                 ident=(body.get("identifier") or "").strip().lower()
-                if not check_otp(conn, "forgot", ident, body.get("otp") or ""): return self.send_json({"error":"Wrong OTP. Please request a new OTP and try again."},401)
                 err = password_ok(body.get("new_password") or "")
                 if err: return self.send_json({"error":err},400)
+                if not check_otp(conn, "forgot", ident, body.get("otp") or ""): return self.send_json({"error":"Wrong OTP. Please request a new OTP and try again."},401)
                 h = conn.execute("SELECT * FROM hospitals WHERE lower(mobile)=? OR lower(email)=? OR hospital_id=?", (ident,ident,ident)).fetchone()
                 if not h: return self.send_json({"error":"No hospital found."},404)
                 conn.execute("UPDATE hospitals SET password=? WHERE id=?", (body.get("new_password"),h["id"])); conn.commit()
@@ -825,19 +839,15 @@ details summary{color:#C084FC}
     <h2 id="authTitle">Login to your hospital</h2>
     <p class="sub" id="authSub">Doctor and staff have separate logins. Staff never needs the doctor password.</p>
   <div class="tabs"><div class="tab on" id="tabDoctor" onclick="showAuth('doctor')">Doctor Login</div>
-  <div class="tab" id="tabStaff" onclick="showAuth('staff')">Staff Login</div>
   <div class="tab" id="tabRegister" onclick="showAuth('register')">Create Account</div>
+  <div class="tab" id="tabStaff" onclick="showAuth('staff')">Staff Login</div>
   <div class="tab" id="tabForgot" onclick="showAuth('forgot')">Forgot Password</div></div>
   <div class="err" id="authErr"></div><div class="ok" id="authOk"></div>
   <div id="authDoctor">
     <label>Hospital ID (small letters)</label><input id="d_hid" placeholder="yourhospital">
     <label>Password</label><input id="d_pw" type="password">
     <button class="btn" onclick="doctorLogin()">Login as Doctor</button>
-  </div>
-  <div id="authStaff" class="hidden">
-    <label>Staff ID (given by the doctor)</label><input id="s_sid" placeholder="e.g. sunita01">
-    <label>Password</label><input id="s_pw" type="password">
-    <button class="btn" onclick="staffLogin()">Login as Staff</button>
+    <p class="muted small" id="newHospitalHint" style="margin-top:18px">New hospital? <a href="#" onclick="showAuth('register');return false" style="color:#C084FC;font-weight:650">Create account below</a></p>
   </div>
   <div id="authRegister" class="hidden">
     <label>Hospital / Clinic Name</label><input id="r_name">
@@ -845,15 +855,22 @@ details summary{color:#C084FC}
     <label>Unique Hospital ID (small letters)</label><input id="r_hid" placeholder="myclinic">
     <label>Mobile</label><input id="r_mobile">
     <label>Email</label><input id="r_email">
-    <label>Password (min 10: 3 Capital, 3 small, 2 digits, 2 special)</label><input id="r_pw" type="password">
+    <label>Password</label><input id="r_pw" type="password">
+    <p class="muted small" style="margin:6px 0 0">Password must have 2 capital letters, 2 small letters, 2 numbers and 2 special characters (like @ # $)</p>
     <button class="btn" onclick="register()">Create Account</button>
+  </div>
+  <div id="authStaff" class="hidden">
+    <label>Staff ID (given by the doctor)</label><input id="s_sid" placeholder="e.g. sunita01">
+    <label>Password</label><input id="s_pw" type="password">
+    <button class="btn" onclick="staffLogin()">Login as Staff</button>
   </div>
   <div id="authForgot" class="hidden">
     <label>Mobile / Email / Hospital ID</label><input id="f_id">
     <button class="btn alt" onclick="forgotReq()">Send OTP</button>
     <div class="ok" id="forgotOtpMsg"></div>
     <label>OTP</label><input id="f_otp" placeholder="4-digit OTP">
-    <label>New Password (min 10: 3 Capital, 3 small, 2 digits, 2 special)</label><input id="f_pw" type="password">
+    <label>New Password</label><input id="f_pw" type="password">
+    <p class="muted small" style="margin:6px 0 0">Password must have 2 capital letters, 2 small letters, 2 numbers and 2 special characters (like @ # $)</p>
     <button class="btn" onclick="forgotReset()">Set New Password</button>
   </div>
    </div>
@@ -1094,12 +1111,13 @@ function showAuth(which){
     $('tab'+x[0].toUpperCase()+x.slice(1)).classList.toggle('on',x===which);});
   err('authErr','');
 }
-async function firstRunCheck(){try{let r=await (await fetch('/api/status')).json();if(!r.has_hospital){showAuth('register');$('authEyebrow').textContent='First setup';$('authTitle').textContent='Create your hospital account';$('authSub').textContent='No account yet — create your hospital account to start. You will add your own staff and patients after login.'}}catch(e){}}
+function doctorPasswordError(pw){pw=pw||'';let counts=[[(pw.match(/[A-Z]/g)||[]).length,'capital letter'],[(pw.match(/[a-z]/g)||[]).length,'small letter'],[(pw.match(/[0-9]/g)||[]).length,'number'],[(pw.match(/[^A-Za-z0-9]/g)||[]).length,'special character']];let missing=[];counts.forEach(c=>{if(c[0]<2){let need=2-c[0];missing.push(need+' '+(c[0]?'more ':'')+c[1]+(need>1?'s':''))}});if(!missing.length)return null;return 'Password is not strong enough. Add '+missing.slice(0,-1).join(', ')+(missing.length>1?' and ':'')+missing[missing.length-1]+'.'}
+async function firstRunCheck(){try{let r=await (await fetch('/api/status')).json();showAuth('doctor');if(!r.has_hospital){$('authSub').textContent='No account yet — create your hospital account below, then login here. You will add your own staff and patients after login.'}}catch(e){}}
 async function doctorLogin(){try{await api('/api/login/doctor','POST',{hospital_id:$('d_hid').value,password:$('d_pw').value});enterApp()}catch(e){err('authErr',e.message)}}
 async function staffLogin(){try{await api('/api/login/staff','POST',{staff_id:$('s_sid').value.trim(),password:$('s_pw').value});enterApp()}catch(e){err('authErr',e.message)}}
-async function register(){try{await api('/api/register','POST',{name:$('r_name').value,address:$('r_address').value,hospital_id:$('r_hid').value,mobile:$('r_mobile').value,email:$('r_email').value,password:$('r_pw').value});$('authEyebrow').textContent='Welcome back';$('authTitle').textContent='Login to your hospital';$('authSub').textContent='Doctor and staff have separate logins. Staff never needs the doctor password.';okbox('authOk','Account created. Now login as Doctor.');showAuth('doctor')}catch(e){err('authErr',e.message)}}
+async function register(){let pwErr=doctorPasswordError($('r_pw').value);if(pwErr){err('authErr',pwErr);return}try{await api('/api/register','POST',{name:$('r_name').value,address:$('r_address').value,hospital_id:$('r_hid').value,mobile:$('r_mobile').value,email:$('r_email').value,password:$('r_pw').value});$('authEyebrow').textContent='Welcome back';$('authTitle').textContent='Login to your hospital';$('authSub').textContent='Doctor and staff have separate logins. Staff never needs the doctor password.';okbox('authOk','Account created. Now login as Doctor.');showAuth('doctor')}catch(e){err('authErr',e.message)}}
 async function forgotReq(){try{let d=await api('/api/forgot/request','POST',{identifier:$('f_id').value});okbox('authOk',d.message)}catch(e){err('authErr',e.message)}}
-async function forgotReset(){try{await api('/api/forgot/reset','POST',{identifier:$('f_id').value,otp:$('f_otp').value,new_password:$('f_pw').value});okbox('authOk','Password changed. Login now.');showAuth('doctor')}catch(e){err('authErr',e.message)}}
+async function forgotReset(){let pwErr=doctorPasswordError($('f_pw').value);if(pwErr){err('authErr',pwErr);return}try{await api('/api/forgot/reset','POST',{identifier:$('f_id').value,otp:$('f_otp').value,new_password:$('f_pw').value});okbox('authOk','Password changed. Login now.');showAuth('doctor')}catch(e){err('authErr',e.message)}}
 async function logout(){try{await api('/api/logout','POST',{})}catch(e){} location.reload()}
 function buildNav(){
   let items=NAV.filter(n=>!(n[0]==='staff'&&ME.role!=='Doctor'));
