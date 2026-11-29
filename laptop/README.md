@@ -16,7 +16,8 @@ All features, logins, APIs and data are unchanged — this is a visual restyle o
 ## What's new in v2
 
 - **Premium structured design** — sidebar app (Dashboard, Patients, Messages, Calls, Alerts, Staff, Activity, Settings), big spacious pages, animated colorful 3D-style glass design.
-- **Patient Detail page** — Overview / Medicine / Messages / Calls / Reports / Edit tabs.
+- **Patients split view** — patient list on the left, details on the right side-by-side. Details show only when you click a patient (clean placeholder before that). The details panel is complete: header (avatar, name, Patient ID, age/gender, mobile, disease, language, follow-up, consent), quick stats (medicine times, messages sent, calls done, active alerts), action buttons (Call Patient, Send Message, Edit, Stop All Messages) and tabs — Overview / Medicine (today's reminders + replies) / Messages / Calls (with transcript) / Reports / Edit. On mobile the list stacks on top and details open below with a smooth scroll. Direct link works too: `/?patient=RAM45M`.
+- **Organization pass** — consistent page headers everywhere, red-alert count badge on the sidebar Alerts item, clear empty states ("No patients yet — Add your first patient"), dashboard in logical order (hero → stats → today's list → alerts → chart → summaries).
 - **Voice Calls finished (browser test)** — the AI speaks Hindi questions aloud, the patient answers by microphone or typing, transcript + summary are saved, serious words (bukhar, dard, saans…) create a red alert.
 - **Real SMS ready** — add Twilio keys in Settings and messages really send via Twilio; without keys they are honestly marked **Simulated**.
 - **Settings page** — SMS + calling provider keys, Test SMS, calling Test Connection.
@@ -89,7 +90,7 @@ All data is saved in one file next to `app.py`: **`voicecare.db`** (created auto
 ## What to test
 
 1. Doctor login → Dashboard (stats, 7-day chart, Today's List).
-2. Patients → open a patient → check tabs (Overview, Medicine, Messages, Calls, Reports, Edit).
+2. Patients → click a patient in the left list → details open on the right → check tabs (Overview, Medicine, Messages, Calls, Reports, Edit) and the action buttons.
 3. Add New Patient → **Use Sample Slip** (auto-fill, editable) → Save. Patient ID is automatic (Ramesh, 45, Male → `RAM45M`).
 4. Messages → compose and send. Only one automatic message goes per patient; more need a button.
 5. **Calls → Call Patient** → hear the Hindi AI voice → answer by mic (Chrome) or type **"Bukhar hai"** → End Call & Save → red alert appears.

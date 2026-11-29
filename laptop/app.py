@@ -660,6 +660,43 @@ tr:hover td{background:rgba(138,59,195,.05)}
 .eq i{width:6px;border-radius:4px;background:linear-gradient(180deg,var(--teal),var(--violet2));animation:eq .95s ease-in-out infinite}
 @keyframes eq{0%,100%{height:9px}50%{height:32px}}
 .bottomnav{display:none}
+/* ---------- Patients split view ---------- */
+.split{display:grid;grid-template-columns:minmax(300px,38%) 1fr;gap:24px;align-items:start}
+.plist-panel{position:sticky;top:24px;max-height:calc(100vh - 48px);display:flex;flex-direction:column;padding:24px;border-radius:20px}
+.plist-scroll{overflow-y:auto;margin:6px -6px 0;padding:2px 6px 6px;min-height:120px}
+.prow{display:flex;gap:13px;align-items:center;width:100%;text-align:left;background:transparent;border:1px solid transparent;border-radius:16px;padding:13px 13px;cursor:pointer;color:var(--ink);font-family:var(--sans);transition:border-color .3s,background .3s;min-height:64px}
+.prow:hover{background:rgba(255,255,255,.03)}
+.prow.on{border-color:rgba(168,85,247,.55);background:linear-gradient(90deg,rgba(138,59,195,.16),rgba(45,212,191,.05));box-shadow:inset 3px 0 0 var(--violet2)}
+.prow .avatar{width:46px;height:46px;font-size:15px}
+.prow .pname{font-family:var(--serif);font-size:17.5px;font-weight:500;line-height:1.25}
+.prow .psub{font-size:12px;color:var(--muted);margin-top:2px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.dot{width:9px;height:9px;border-radius:50%;flex:0 0 auto}
+.dot.on{background:var(--teal);box-shadow:0 0 8px rgba(45,212,191,.7)}
+.dot.off{background:var(--red);box-shadow:0 0 8px rgba(248,113,113,.6)}
+.pdetail-panel{min-width:0}
+.detail-in{animation:detailIn .55s cubic-bezier(.22,.61,.36,1) both}
+@keyframes detailIn{from{opacity:0;transform:translateX(18px)}to{opacity:1;transform:none}}
+.placeholder{padding:72px 40px;text-align:center;border-radius:20px;border:1px dashed #3A2A55;background:rgba(138,59,195,.04)}
+.placeholder .ph-icon{width:84px;height:84px;margin:0 auto 22px;border-radius:50%;display:grid;place-items:center;background:linear-gradient(145deg,rgba(138,59,195,.25),rgba(45,212,191,.15));border:1px solid rgba(168,85,247,.35);color:#D8B4FE}
+.placeholder h3{font-size:24px;font-weight:500;margin:0 0 10px}
+.placeholder p{color:var(--muted);max-width:420px;margin:0 auto;line-height:1.6}
+.empty{padding:34px 26px;text-align:center;color:var(--muted);border:1px dashed var(--line2);border-radius:16px;line-height:1.6}
+.empty b{color:var(--ink);display:block;font-size:16px;margin-bottom:6px}
+.navbadge{margin-left:auto;background:linear-gradient(92deg,#B91C1C,#E11D48);color:#fff;font-size:10.5px;font-weight:800;min-width:22px;height:22px;border-radius:999px;display:inline-grid;place-items:center;padding:0 6px;letter-spacing:0}
+.kv{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:14px 26px}
+.kv .k{font-size:10.5px;letter-spacing:.16em;text-transform:uppercase;color:var(--faint);font-weight:700}
+.kv .v{font-size:15.5px;margin-top:4px;color:#EDEDF2;font-weight:600;word-break:break-word}
+.qstats{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:14px;margin:20px 0 4px}
+.qstat{background:rgba(255,255,255,.03);border:1px solid var(--line);border-radius:16px;padding:16px 18px}
+.qstat b{font-size:26px;display:block;line-height:1.1;font-weight:500}
+.qstat span{font-size:10px;letter-spacing:.16em;text-transform:uppercase;color:var(--muted);font-weight:700}
+@media(max-width:900px){
+ .split{grid-template-columns:1fr}
+ .plist-panel{position:static;max-height:none}
+ .plist-scroll{max-height:330px}
+ .placeholder{padding:48px 24px}
+}
+
 img.preview{max-width:100%;border-radius:16px;margin:10px 0;border:1px solid var(--line2)}
 canvas.chart{width:100%;height:220px}
 details summary{color:#C084FC}
@@ -758,23 +795,38 @@ details summary{color:#C084FC}
       <div class="stat s-violet"><i class="stat-num">05</i><b id="stCalls">0</b><span>Calls Today</span></div>
       <div class="stat s-pink"><i class="stat-num">06</i><b id="stAlert">0</b><span>Active Red Alerts</span></div>
     </div>
+    <div class="glass card"><span class="eyebrow">Today's List</span><h3>Messages Going Today</h3><div class="timeline" id="todayMsgs">—</div></div>
     <div class="grid g2">
-      <div class="glass card"><h3>Messages — Last 7 Days</h3><canvas class="chart" id="chartCanvas" width="640" height="220"></canvas><p class="muted small">How many messages were created each day.</p></div>
-      <div class="glass card"><h3>Recent Red Alerts</h3><div id="alertList">No alerts.</div><button class="btn small alt" onclick="showPage('alerts')">Open Alerts Page</button></div>
+      <div class="glass card"><span class="eyebrow">Needs Attention</span><h3>Recent Red Alerts</h3><div id="alertList">No alerts.</div><button class="btn small alt" onclick="showPage('alerts')">Open Alerts Page</button></div>
+      <div class="glass card"><span class="eyebrow">This Week</span><h3>Messages — Last 7 Days</h3><canvas class="chart" id="chartCanvas" width="640" height="220"></canvas><p class="muted small">How many messages were created each day.</p></div>
     </div>
-    <div class="glass card"><h3>Today's List — Messages Going Today</h3><div class="timeline" id="todayMsgs">—</div></div>
-    <div class="glass card"><h3>Saved Summaries (quiet — no action needed)</h3><div id="summaryList">—</div></div>
+    <div class="glass card"><span class="eyebrow">Quiet Record</span><h3>Saved Summaries (no action needed)</h3><div id="summaryList">—</div></div>
   </section>
 
-  <!-- PATIENTS -->
+  <!-- PATIENTS (split view: list left, details right — details show on click) -->
   <section id="page-patients" class="page hidden">
-    <div class="pagehead"><div><span class="eyebrow">Patients</span><h2>Patients</h2><p>Search, open a patient, send messages or start a voice call.</p></div>
-    <div><button class="btn green" onclick="showPage('addpatient')">+ Add New Patient</button>
-    <button class="btn alt" onclick="togglePatView()">Cards / Table</button></div></div>
-    <div class="glass card"><label>Search (Patient ID / Name / Mobile / Disease)</label>
-    <input id="searchBox" placeholder="RAM45M or Ramesh or Diabetes" oninput="loadPatients()"></div>
-    <div id="patientCards" class="grid g3"></div>
-    <div id="patientTableWrap" class="glass card hidden"><table><thead><tr><th>Patient ID</th><th>Name</th><th>Age</th><th>Disease</th><th>Mobile</th><th>Language</th><th>Actions</th></tr></thead><tbody id="patientTable"></tbody></table></div>
+    <div class="pagehead"><div><span class="eyebrow">Patients</span><h2>Patients</h2><p>Patient list on the left. Click any patient — full details open on the right.</p></div>
+    <div><button class="btn green" onclick="showPage('addpatient')">+ Add New Patient</button></div></div>
+    <div class="split">
+      <div class="glass plist-panel" id="patientListPanel">
+        <label>Search (Patient ID / Name / Mobile / Disease)</label>
+        <input id="searchBox" placeholder="RAM45M or Ramesh or Diabetes" oninput="loadPatients()">
+        <div class="plist-scroll" id="patientSplitList"></div>
+      </div>
+      <div class="pdetail-panel" id="patientDetailPanel">
+        <div class="placeholder" id="patPlaceholder">
+          <div class="ph-icon"><svg width="38" height="38" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8"/></svg></div>
+          <span class="eyebrow violet">Patient Details</span>
+          <h3>Select a patient from the list to see details</h3>
+          <p>Click any patient on the left — their medicine, messages, calls, reports and edit options will open here.</p>
+        </div>
+        <div id="patDetailWrap" class="hidden">
+          <div class="glass card" id="patHeader" style="margin-top:0"></div>
+          <div class="ptabs" id="patTabs"></div>
+          <div id="patTabBody"></div>
+        </div>
+      </div>
+    </div>
   </section>
 
   <!-- ADD PATIENT -->
@@ -815,14 +867,6 @@ details summary{color:#C084FC}
       <div class="err" id="pErr"></div>
       <button class="btn" onclick="savePatient()">Save Patient</button>
     </div>
-  </section>
-
-  <!-- PATIENT DETAIL -->
-  <section id="page-patient" class="page hidden">
-    <button class="btn alt small" onclick="showPage('patients')">← Back to Patients</button>
-    <div class="glass card" id="patHeader" style="margin-top:12px"></div>
-    <div class="ptabs" id="patTabs"></div>
-    <div id="patTabBody"></div>
   </section>
 
   <!-- MESSAGES -->
@@ -927,7 +971,7 @@ details summary{color:#C084FC}
 <div id="callModalRoot"></div>
 
 <script>
-let ME=null, PATIENTS=[], PATVIEW='cards', CURPAT=null, CURTAB='overview';
+let ME=null, PATIENTS=[], CURPAT=null, CURTAB='overview', SELECTED_ID=null;
 const NAV=[
  ['dashboard','Dashboard','M3 12l9-9 9 9M5 10v10h5v-6h4v6h5V10'],
  ['patients','Patients','M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM23 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8'],
@@ -965,9 +1009,10 @@ async function forgotReset(){try{await api('/api/forgot/reset','POST',{identifie
 async function logout(){try{await api('/api/logout','POST',{})}catch(e){} location.reload()}
 function buildNav(){
   let items=NAV.filter(n=>!(n[0]==='staff'&&ME.role!=='Doctor'));
-  $('sideNav').innerHTML=items.map(n=>'<button class="navbtn" data-nav="'+n[0]+'" onclick="showPage(\''+n[0]+'\')">'+icon(n[2])+esc(n[1])+'</button>').join('');
+  $('sideNav').innerHTML=items.map(n=>'<button class="navbtn" data-nav="'+n[0]+'" onclick="showPage(\''+n[0]+'\')">'+icon(n[2])+esc(n[1])+(n[0]==='alerts'?'<span class="navbadge hidden" id="alertBadge">0</span>':'')+'</button>').join('');
   $('bottomNav').innerHTML=items.map(n=>'<button data-nav="'+n[0]+'" onclick="showPage(\''+n[0]+'\')">'+icon(n[2],20)+esc(n[1])+'</button>').join('');
 }
+function updateAlertBadge(n){let b=$('alertBadge');if(!b)return;b.textContent=n;b.classList.toggle('hidden',!n)}
 async function enterApp(){
   ME=await api('/api/me');
   $('authView').classList.add('hidden');$('appView').classList.remove('hidden');
@@ -975,10 +1020,14 @@ async function enterApp(){
   $('sideWho').textContent='Logged in: '+ME.who+' ('+ME.role+')';
   $('hospName').textContent=ME.hospital.name;
   $('hospLine').textContent=ME.hospital.address+' · '+ME.hospital.mobile+' · ID: '+ME.hospital.hospital_id;
-  addTime();autoFu();await loadPatients();showPage('dashboard');
+  addTime();autoFu();await loadPatients();
+  let qp=new URLSearchParams(location.search).get('patient');
+  if(qp){let found=PATIENTS.find(x=>String(x.id)===qp||x.patient_id===qp);if(found){showPage('patients');selectPatient(found.id);return}}
+  showPage('dashboard');
 }
-const PAGES=['dashboard','patients','addpatient','patient','messages','calls','alerts','staff','activity','settings'];
+const PAGES=['dashboard','patients','addpatient','messages','calls','alerts','staff','activity','settings'];
 function showPage(p){
+  if(p==='patient')p='patients';
   PAGES.forEach(x=>$('page-'+x).classList.toggle('hidden',x!==p));
   document.querySelectorAll('[data-nav]').forEach(b=>b.classList.toggle('on',b.dataset.nav===p||(p==='addpatient'&&b.dataset.nav==='patients')||(p==='patient'&&b.dataset.nav==='patients')));
   window.scrollTo({top:0,behavior:'smooth'});
@@ -991,7 +1040,8 @@ async function loadDash(){
   let d=await api('/api/dashboard');
   countUp($('stPatients'),d.patients_total);countUp($('stMsg'),d.messages_today);countUp($('stReplies'),d.replies_today);
   countUp($('stFu'),d.followups_today);countUp($('stCalls'),d.calls_today);countUp($('stAlert'),d.active_alerts);
-  $('alertList').innerHTML=d.alerts.length?d.alerts.slice(0,5).map(alertHtml).join(''):'No alerts. All good.';
+  updateAlertBadge(d.active_alerts);
+  $('alertList').innerHTML=d.alerts.length?d.alerts.slice(0,5).map(alertHtml).join(''):'<div class="empty"><b>No alerts</b>All good — nothing needs attention.</div>';
   $('todayMsgs').innerHTML=d.todays_messages.length?d.todays_messages.map(m=>'<div class="titem"><span class="badge">'+esc(m.status)+'</span> <b>'+esc(m.patient_id)+'</b> '+esc(m.type)+'<br>'+esc(m.body)+'</div>').join(''):'No messages today.';
   let s=await api('/api/summaries');
   $('summaryList').innerHTML=s.summaries.length?s.summaries.map(x=>'<div class="titem">'+esc(x.text)+'<br><small class="muted">'+esc(x.created_at)+'</small></div>').join(''):'No summaries yet.';
@@ -1009,26 +1059,23 @@ function drawChart(data){
 function alertHtml(a){
   return '<div class="alertbox"><div class="rowflex"><span class="badge red">RED ALERT</span><span class="badge grey">'+esc(a.source||'Message')+'</span><b>'+esc(a.patient_id)+'</b>'+(a.resolved?'<span class="badge green">Resolved</span>':'')+'</div><div style="margin-top:6px">'+esc(a.text)+'</div><small class="muted">'+esc(a.created_at)+'</small>'+(a.resolved?'':'<br><button class="btn small green" onclick="resolveAlert('+a.id+')">Mark Resolved</button>')+'</div>';
 }
-async function loadAlerts(){let d=await api('/api/alerts');$('alertPageList').innerHTML=d.alerts.length?d.alerts.map(alertHtml).join(''):'<div class="glass card">No alerts. All good.</div>'}
+async function loadAlerts(){let d=await api('/api/alerts');updateAlertBadge(d.alerts.filter(a=>!a.resolved).length);$('alertPageList').innerHTML=d.alerts.length?d.alerts.map(alertHtml).join(''):'<div class="empty"><b>No alerts</b>All good — nothing needs attention.</div>'}
 async function resolveAlert(id){await api('/api/alerts/'+id+'/resolve','POST',{});loadAlerts();loadDash()}
 /* ---------- Patients ---------- */
-function togglePatView(){PATVIEW=PATVIEW==='cards'?'table':'cards';renderPatients()}
-async function loadPatients(){
-  let q=encodeURIComponent(($('searchBox')?$('searchBox').value:'')||'');
-  let d=await api('/api/patients?search='+q);PATIENTS=d.patients;renderPatients();fillPatientSelects();
-}
-function statusChip(s){
-  if(s.indexOf('Real')>-1&&s.indexOf('Sent')>-1)return '<span class="badge green">'+esc(s)+'</span>';
-  if(s.indexOf('Failed')>-1)return '<span class="badge red">'+esc(s)+'</span>';
-  if(s==='Scheduled')return '<span class="badge amber">'+esc(s)+'</span>';
-  if(s==='Stopped')return '<span class="badge grey">'+esc(s)+'</span>';
-  return '<span class="badge">'+esc(s)+'</span>';
+async function selectPatient(id){
+  SELECTED_ID=id;
+  document.querySelectorAll('.prow').forEach(r=>r.classList.toggle('on',+r.dataset.pid===id));
+  let d=await api('/api/patients/'+id);CURPAT=d;CURTAB='overview';
+  $('patPlaceholder').classList.add('hidden');
+  let w=$('patDetailWrap');w.classList.remove('hidden');w.classList.remove('detail-in');void w.offsetWidth;w.classList.add('detail-in');
+  renderPatient();
+  try{history.replaceState(null,'','?patient='+encodeURIComponent(d.patient.patient_id))}catch(e){}
+  if(window.innerWidth<=900){$('patientDetailPanel').scrollIntoView({behavior:'smooth',block:'start'})}
 }
 function renderPatients(){
-  $('patientCards').classList.toggle('hidden',PATVIEW!=='cards');
-  $('patientTableWrap').classList.toggle('hidden',PATVIEW!=='table');
-  $('patientCards').innerHTML=PATIENTS.length?PATIENTS.map(p=>'<div class="glass pcard"><div class="rowflex"><div class="avatar">'+initials(p.name)+'</div><div><span class="serif" style="font-size:21px">'+esc(p.name)+'</span><br><span class="pid-label">'+esc(p.patient_id)+'</span> <span class="badge grey">'+esc(p.disease||'—')+'</span></div></div><p class="muted small" style="margin:12px 0">Age '+p.age+' · '+esc(p.gender)+' · '+esc(p.language)+'<br>Mobile: '+esc(p.mobile)+'<br>Medicine: '+esc((p.medicine_times||[]).join(', ')||'—')+'<br>Follow-up: '+esc((p.followup_at||'').replace('T',' '))+(p.messages_off?' <span class="badge red">Messages OFF</span>':'')+'</p><button class="btn small" onclick="openPatient('+p.id+')">Open</button><button class="btn small violet" onclick="startCallFor('+p.id+')">Call Patient</button></div>').join(''):'<div class="glass card">No patients found.</div>';
-  $('patientTable').innerHTML=PATIENTS.map(p=>'<tr><td><b>'+esc(p.patient_id)+'</b></td><td>'+esc(p.name)+'</td><td>'+p.age+'</td><td>'+esc(p.disease)+'</td><td>'+esc(p.mobile)+'</td><td>'+esc(p.language)+'</td><td><button class="btn small" onclick="openPatient('+p.id+')">Open</button><button class="btn small violet" onclick="startCallFor('+p.id+')">Call</button></td></tr>').join('');
+  let box=$('patientSplitList');if(!box)return;
+  if(!PATIENTS.length){box.innerHTML='<div class="empty"><b>No patients yet</b>Add your first patient to start reminders, messages and calls.<br><button class="btn small green" style="margin-top:12px" onclick="showPage(\'addpatient\')">+ Add New Patient</button></div>';return}
+  box.innerHTML=PATIENTS.map(p=>'<button class="prow'+(SELECTED_ID===p.id?' on':'')+'" data-pid="'+p.id+'" onclick="selectPatient('+p.id+')"><div class="avatar">'+initials(p.name)+'</div><div style="flex:1;min-width:0"><div class="pname">'+esc(p.name)+'</div><div class="psub"><span class="pid-label">'+esc(p.patient_id)+'</span><span class="badge grey">'+esc(p.disease||'—')+'</span><span>Age '+p.age+'</span></div></div><span class="dot '+(p.messages_off?'off':'on')+'" title="'+(p.messages_off?'Messages OFF':'Messages ON')+'"></span></button>').join('');
 }
 function fillPatientSelects(){
   let opts=PATIENTS.map(p=>'<option value="'+p.id+'">'+esc(p.patient_id)+' — '+esc(p.name)+'</option>').join('');
@@ -1041,20 +1088,23 @@ function sampleSlip(){$('p_name').value='Kamla Devi';$('p_age').value=55;$('p_ge
 async function savePatient(){err('pErr','');try{
   let times=[...document.querySelectorAll('#timesBox .mtime')].map(x=>x.value).filter(Boolean);
   let d=await api('/api/patients','POST',{name:$('p_name').value,age:parseInt($('p_age').value||0),gender:$('p_gender').value,mobile:$('p_mobile').value,disease:$('p_disease').value,medicine_times:times,medicine_end:$('p_medend').value,language:$('p_lang').value,followup_days:parseInt($('p_days').value||7),followup_at:$('p_fu').value,weight:$('p_weight').value,height:$('p_height').value,address:$('p_address').value,report_name:$('p_report').value,consent:$('p_consent').checked});
-  alert('Patient saved. Patient ID: '+d.patient_id);await loadPatients();openPatient(d.id);}catch(e){err('pErr',e.message)}}
+  alert('Patient saved. Patient ID: '+d.patient_id);await loadPatients();showPage('patients');await selectPatient(d.id);}catch(e){err('pErr',e.message)}}
 /* ---------- Patient detail ---------- */
-async function openPatient(id){
-  let d=await api('/api/patients/'+id);CURPAT=d;CURTAB='overview';showPage('patient');renderPatient();
-}
+async function openPatient(id){showPage('patients');await selectPatient(id)}
+function goSendMessage(id){showPage('messages');setTimeout(()=>{let s=$('m_patient');if(s){s.value=id;previewMsg()}},60)}
 function renderPatient(){
   let p=CURPAT.patient;
-  $('patHeader').innerHTML='<div class="rowflex"><div class="avatar" style="width:72px;height:72px;font-size:26px">'+initials(p.name)+'</div><div style="flex:1"><span class="eyebrow">Patient</span><h2 class="serif" style="margin:0 0 8px;font-size:34px">'+esc(p.name)+'</h2><span class="pid-label">'+esc(p.patient_id)+'</span> <span class="badge grey">'+esc(p.disease||'—')+'</span> <span class="badge">'+esc(p.language)+'</span>'+(p.messages_off?' <span class="badge red">Messages OFF</span>':'')+'<div class="muted small" style="margin-top:6px">Age '+p.age+' · '+esc(p.gender)+' · Mobile '+esc(p.mobile)+' · Follow-up '+esc((p.followup_at||'').replace('T',' '))+'</div></div><div><button class="btn violet" onclick="startCallFor('+p.id+')">Call Patient</button><button class="btn red" onclick="stopAll('+p.id+')">Stop All Messages</button></div></div>';
+  let sentCount=CURPAT.messages.filter(m=>String(m.status||'').indexOf('Sent')===0).length;
+  let activeAlerts=CURPAT.alerts.filter(a=>!a.resolved).length;
+  $('patHeader').innerHTML='<div class="rowflex"><div class="avatar" style="width:72px;height:72px;font-size:26px">'+initials(p.name)+'</div><div style="flex:1;min-width:220px"><span class="eyebrow">Patient</span><h2 class="serif" style="margin:0 0 8px;font-size:34px;line-height:1.15">'+esc(p.name)+'</h2><span class="pid-label">'+esc(p.patient_id)+'</span> <span class="badge grey">'+esc(p.disease||'—')+'</span> <span class="badge">'+esc(p.language)+'</span> <span class="badge '+(p.consent?'green':'amber')+'">'+(p.consent?'Consent: Yes':'Consent: Not recorded')+'</span>'+(p.messages_off?' <span class="badge red">Messages OFF</span>':'')+'<div class="muted small" style="margin-top:8px">Age '+p.age+' · '+esc(p.gender)+' · Mobile '+esc(p.mobile)+'<br>Follow-up: '+esc((p.followup_at||'—').replace('T',' '))+'</div></div></div>'
+  +'<div class="qstats"><div class="qstat"><b style="color:var(--teal)">'+((p.medicine_times||[]).length)+'</b><span>Medicine Times / Day</span></div><div class="qstat"><b style="color:#93C5FD">'+sentCount+'</b><span>Messages Sent</span></div><div class="qstat"><b style="color:#C084FC">'+CURPAT.calls.length+'</b><span>Calls Done</span></div><div class="qstat"><b style="color:var(--red)">'+activeAlerts+'</b><span>Active Alerts</span></div></div>'
+  +'<div style="margin-top:18px"><button class="btn violet" onclick="startCallFor('+p.id+')">Call Patient</button><button class="btn" onclick="goSendMessage('+p.id+')">Send Message</button><button class="btn alt" onclick="CURTAB=\'edit\';renderPatient()">Edit</button><button class="btn red" onclick="stopAll('+p.id+')">Stop All Messages</button></div>';
   let tabs=[['overview','Overview'],['medicine','Medicine'],['messages','Messages'],['calls','Calls'],['reports','Reports'],['edit','Edit']];
   $('patTabs').innerHTML=tabs.map(t=>'<div class="ptab '+(CURTAB===t[0]?'on':'')+'" onclick="CURTAB=\''+t[0]+'\';renderPatient()">'+t[1]+'</div>').join('');
   let b=$('patTabBody');
   if(CURTAB==='overview'){
-    b.innerHTML='<div class="grid g2"><div class="glass card"><h3>Details</h3><table>'
-    +row('Patient ID',p.patient_id)+row('Age / Gender',p.age+' / '+p.gender)+row('Mobile',p.mobile)+row('Disease',p.disease)+row('Language',p.language)+row('Weight / Height',(p.weight||'—')+' / '+(p.height||'—'))+row('Address',p.address||'—')+row('Follow-up',(p.followup_at||'').replace('T',' '))+row('Added by',p.created_by||'—')+'</table></div>'
+    b.innerHTML='<div class="grid g2"><div class="glass card"><span class="eyebrow">Overview</span><h3>Patient Details</h3><div class="kv">'
+    +kv('Patient ID',p.patient_id)+kv('Age / Gender',p.age+' / '+p.gender)+kv('Mobile',p.mobile)+kv('Disease',p.disease||'—')+kv('Language',p.language)+kv('Weight',p.weight||'—')+kv('Height',p.height||'—')+kv('Address',p.address||'—')+kv('Follow-up',(p.followup_at||'—').replace('T',' '))+kv('Consent',p.consent?'Yes — agreed to AI messages':'Not recorded')+kv('Messages',p.messages_off?'OFF (stopped)':'ON')+kv('Added by',p.created_by||'—')+'</div></div>'
     +'<div class="glass card"><h3>Quick Actions</h3>'
     +['Medicine Reminder','Follow-up','Report Ready','Extra Test','Condition Check'].map(t=>'<button class="btn small alt" onclick="sendMsg('+p.id+',\''+t+'\')">'+t+'</button>').join('')
     +'<button class="btn small alt" onclick="customMsg('+p.id+')">Custom Message</button>'
@@ -1062,13 +1112,16 @@ function renderPatient(){
     +'<h4>Recent Summaries</h4>'+(CURPAT.summaries.length?CURPAT.summaries.slice(0,5).map(x=>'<div class="titem">'+esc(x.text)+'</div>').join(''):'None yet.')+'</div></div>'
     +(CURPAT.alerts.length?'<div class="glass card"><h3>Alerts for this patient</h3>'+CURPAT.alerts.map(alertHtml).join('')+'</div>':'');
   } else if(CURTAB==='medicine'){
-    b.innerHTML='<div class="glass card"><h3>Medicine Schedule</h3><p class="muted">Time only — no medicine name, as designed. Up to 3 times a day.</p><div class="grid g3">'+(p.medicine_times||[]).map((t,i)=>'<div class="stat s-teal"><b>'+esc(t)+'</b><span>Time '+(i+1)+'</span></div>').join('')+'</div><p>Medicine till (kab tak): <b>'+esc(p.medicine_end||'—')+'</b></p><button class="btn small alt" onclick="CURTAB=\'edit\';renderPatient()">Edit Medicine Times</button></div>';
+    let todayStr=new Date().toISOString().slice(0,10);
+    let todaysRem=CURPAT.messages.filter(m=>m.type==='Medicine Reminder'&&String(m.scheduled_at||m.created_at||'').slice(0,10)===todayStr);
+    let todaysReplies=CURPAT.summaries.filter(x=>String(x.created_at||'').slice(0,10)===todayStr);
+    b.innerHTML='<div class="glass card"><span class="eyebrow">Medicine</span><h3>Medicine Schedule</h3><p class="muted">Time only — no medicine name, as designed. Up to 3 times a day.</p>'+((p.medicine_times||[]).length?'<div class="grid g3">'+(p.medicine_times||[]).map((t,i)=>'<div class="stat s-teal"><b>'+esc(t)+'</b><span>Time '+(i+1)+'</span></div>').join('')+'</div>':'<div class="empty"><b>No medicine times set</b>Add times from the Edit tab.</div>')+'<p style="margin-top:16px">Medicine till (kab tak): <b>'+esc(p.medicine_end||'—')+'</b></p><button class="btn small alt" onclick="CURTAB=\'edit\';renderPatient()">Edit Medicine Times</button><h4>Today\'s Medicine Reminders</h4>'+(todaysRem.length?todaysRem.map(m=>'<div class="titem">'+statusChip(m.status)+' '+esc(m.body)+'<br><small class="muted">'+esc(m.scheduled_at||m.created_at)+'</small></div>').join(''):'<p class="muted">No medicine reminder scheduled for today.</p>')+'<h4>Patient Replies Today</h4>'+(todaysReplies.length?todaysReplies.map(x=>'<div class="titem">'+esc(x.text)+'<br><small class="muted">'+esc(x.created_at)+'</small></div>').join(''):'<p class="muted">No reply recorded today yet.</p>')+'</div>';
   } else if(CURTAB==='messages'){
-    b.innerHTML='<div class="glass card"><h3>Messages</h3>'+(CURPAT.messages.length?CURPAT.messages.map(m=>'<div class="titem">'+statusChip(m.status)+' <b>'+esc(m.type)+'</b>'+(m.automatic?' (auto)':'')+'<br>'+esc(m.body)+'<br><small class="muted">'+esc(m.created_at)+'</small>'+(m.status==='Scheduled'?' <button class="btn small red" onclick="stopMsg('+m.id+')">Stop</button>':'')+'</div>').join(''):'No messages yet.')+'</div>';
+    b.innerHTML='<div class="glass card"><span class="eyebrow">Messages</span><h3>Message Log — this patient</h3><div style="margin-bottom:14px">'+['Medicine Reminder','Follow-up','Report Ready','Extra Test','Condition Check'].map(t=>'<button class="btn small alt" onclick="sendMsg('+p.id+',\''+t+'\')">'+t+'</button>').join('')+'<button class="btn small alt" onclick="customMsg('+p.id+')">Custom</button></div>'+(CURPAT.messages.length?CURPAT.messages.map(m=>'<div class="titem">'+statusChip(m.status)+' <b>'+esc(m.type)+'</b>'+(m.automatic?' (auto)':'')+'<br>'+esc(m.body)+'<br><small class="muted">'+esc(m.created_at)+'</small>'+(m.status==='Scheduled'?' <button class="btn small red" onclick="stopMsg('+m.id+')">Stop</button>':'')+'</div>').join(''):'<div class="empty"><b>No messages yet</b>Use the buttons above to send the first message.</div>')+'</div>';
   } else if(CURTAB==='calls'){
-    b.innerHTML='<div class="glass card"><h3>Voice Calls</h3><button class="btn violet" onclick="startCallFor('+p.id+')">Call Patient</button>'+(CURPAT.calls.length?CURPAT.calls.map(callHtml).join(''):'<p class="muted">No calls yet.</p>')+'</div>';
+    b.innerHTML='<div class="glass card"><span class="eyebrow">Voice Calls</span><h3>Call Log — this patient</h3><button class="btn violet" onclick="startCallFor('+p.id+')">Call Patient</button>'+(CURPAT.calls.length?CURPAT.calls.map(callHtml).join(''):'<div class="empty" style="margin-top:16px"><b>No calls yet</b>Press Call Patient to start the first voice call test.</div>')+'</div>';
   } else if(CURTAB==='reports'){
-    b.innerHTML='<div class="glass card"><h3>Reports</h3>'+(CURPAT.reports.length?CURPAT.reports.map(r=>'<div class="titem"><b>'+esc(r.name)+'</b> <small class="muted">'+esc(r.created_at)+' by '+esc(r.created_by||'')+'</small></div>').join(''):(p.report_name?'<div class="titem"><b>'+esc(p.report_name)+'</b></div>':'No reports yet.'))+'<h4>Add Report</h4><input id="repName" placeholder="blood-test.pdf"><button class="btn small" onclick="addReport('+p.id+')">Add Report (auto Report Ready message)</button></div>';
+    b.innerHTML='<div class="glass card"><span class="eyebrow">Reports</span><h3>Reports — this patient</h3>'+(CURPAT.reports.length?CURPAT.reports.map(r=>'<div class="titem"><b>'+esc(r.name)+'</b> <small class="muted">'+esc(r.created_at)+' by '+esc(r.created_by||'')+'</small></div>').join(''):(p.report_name?'<div class="titem"><b>'+esc(p.report_name)+'</b></div>':'<div class="empty"><b>No reports yet</b>Add a report below — a Report Ready message is scheduled automatically.</div>'))+'<h4>Add Report</h4><input id="repName" placeholder="blood-test.pdf"><button class="btn small" onclick="addReport('+p.id+')">Add Report (auto Report Ready message)</button></div>';
   } else if(CURTAB==='edit'){
     b.innerHTML='<div class="glass card"><h3>Edit Patient</h3><div class="fgrid">'
     +fld('e_name','Name',p.name)+fld('e_age','Age',p.age,'number')
@@ -1083,6 +1136,7 @@ function renderPatient(){
   }
 }
 function row(k,v){return '<tr><td class="muted" style="width:40%">'+esc(k)+'</td><td><b>'+esc(v==null?'—':v)+'</b></td></tr>'}
+function kv(k,v){return '<div><div class="k">'+esc(k)+'</div><div class="v">'+esc(v==null?'—':v)+'</div></div>'}
 function fld(id,label,val,type){return '<div><label>'+label+'</label><input id="'+id+'" type="'+(type||'text')+'" value="'+esc(val==null?'':val)+'"></div>'}
 async function saveEdit(id){
   try{
@@ -1120,7 +1174,7 @@ function callHtml(c){
   let tr=[];try{tr=JSON.parse(c.transcript||'[]')}catch(e){}
   return '<div class="titem"><span class="badge '+(c.outcome==='Alert'?'red':'green')+'">'+esc(c.outcome)+'</span> <b>'+esc(c.patient_id)+'</b> '+esc(c.type)+' · '+esc(c.channel||'Browser Test')+' · '+(c.duration_sec||0)+'s <small class="muted">'+esc(c.created_at)+'</small><br>'+esc(c.summary||'')+(tr.length?'<details style="margin-top:6px"><summary style="cursor:pointer;font-weight:700">See transcript</summary>'+tr.map(t=>'<div class="bubble '+(t.who==='AI'?'b-ai':'b-pat')+'"><b>'+esc(t.who)+':</b> '+esc(t.text)+'</div>').join('')+'</details>':'')+'</div>';
 }
-async function loadCalls(){let d=await api('/api/calls');$('callLog').innerHTML=d.calls.length?d.calls.map(callHtml).join(''):'No calls yet.'}
+async function loadCalls(){let d=await api('/api/calls');$('callLog').innerHTML=d.calls.length?d.calls.map(callHtml).join(''):'<div class="empty"><b>No calls yet</b>Start a call above — the transcript and summary will appear here.</div>'}
 function startCallFromPage(){let id=parseInt($('c_patient').value);if(!id){alert('Add a patient first.');return}startCallFor(id,$('c_type').value)}
 const CALL_SCRIPTS={
  'Medicine Reminder':['Kya aapne aaj ki dawai time par le li?','Dawai lene ke baad koi dikkat toh nahi hui?','Kya aapko kuch aur batana hai?'],
@@ -1251,7 +1305,7 @@ async function endCall(){
 async function loadStaff(){
   if(ME.role!=='Doctor')return;
   let d=await api('/api/staff');
-  $('staffList').innerHTML=d.staff.length?d.staff.map(s=>'<div class="glass pcard"><div class="rowflex"><div class="avatar">'+initials(s.name)+'</div><div><b>'+esc(s.name)+'</b><br><span class="badge">'+esc(s.role)+'</span> <span class="badge '+(s.login_on?'green':'red')+'">Login '+(s.login_on?'ON':'OFF')+'</span></div></div><p class="muted small">Mobile: '+esc(s.mobile)+'</p><button class="btn small '+(s.login_on?'red':'green')+'" onclick="toggleStaff('+s.id+')">'+(s.login_on?'Turn Login OFF':'Turn Login ON')+'</button></div>').join(''):'<div class="glass card">No staff yet.</div>';
+  $('staffList').innerHTML=d.staff.length?d.staff.map(s=>'<div class="glass pcard"><div class="rowflex"><div class="avatar">'+initials(s.name)+'</div><div><b>'+esc(s.name)+'</b><br><span class="badge">'+esc(s.role)+'</span> <span class="badge '+(s.login_on?'green':'red')+'">Login '+(s.login_on?'ON':'OFF')+'</span></div></div><p class="muted small">Mobile: '+esc(s.mobile)+'</p><button class="btn small '+(s.login_on?'red':'green')+'" onclick="toggleStaff('+s.id+')">'+(s.login_on?'Turn Login OFF':'Turn Login ON')+'</button></div>').join(''):'<div class="empty"><b>No staff yet</b>Add your first staff member above — they login with mobile + OTP.</div>';
 }
 async function addStaff(){await api('/api/staff','POST',{name:$('st_name').value,mobile:$('st_mobile').value,role:$('st_role').value});loadStaff()}
 async function toggleStaff(id){await api('/api/staff/'+id+'/toggle','POST',{});loadStaff()}
