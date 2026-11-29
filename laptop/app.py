@@ -667,7 +667,7 @@ a{color:var(--teal)}
 .loginpanel{background:var(--panel);border:1px solid var(--line);border-radius:20px;padding:26px 24px}
 .loginpanel h3{font-size:20px;font-weight:550;margin:0 0 18px;letter-spacing:-.01em}
 .loginpanel .eyebrow{margin:0 0 8px}
-.createbox{background:var(--panel);border:1px solid var(--line);border-radius:20px;padding:26px 24px}
+.createbox{background:var(--panel);border:1px solid var(--line);border-radius:20px;padding:26px 24px;max-width:460px;margin-left:auto;margin-right:auto}
 .createbox .eyebrow{margin:0 0 8px}
 .createbox h3{font-size:20px;font-weight:550;margin:0 0 18px;letter-spacing:-.01em}
 .createbox .cgrid{display:grid;grid-template-columns:1fr 1fr;gap:2px 18px}
@@ -821,6 +821,7 @@ details summary{color:#C084FC}
  .authhero{padding:44px 24px 30px;gap:28px}
  .authside{padding:34px 22px 60px}
  .loginrow{grid-template-columns:1fr}
+ .createbox{max-width:none}
  .createbox .cgrid{grid-template-columns:1fr}
  .bottomnav{display:flex;position:fixed;left:10px;right:10px;bottom:10px;z-index:50;background:rgba(10,10,13,.94);backdrop-filter:blur(14px);border:1px solid var(--line2);border-radius:20px;padding:8px;overflow-x:auto;gap:2px}
  .bottomnav button{flex:1;min-width:66px;border:0;background:transparent;border-radius:14px;padding:10px 4px;font-size:9.5px;letter-spacing:.12em;text-transform:uppercase;font-weight:700;color:var(--faint);cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:4px;min-height:52px;font-family:var(--sans)}
