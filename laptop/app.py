@@ -7,7 +7,7 @@ v2: premium structured UI, browser voice-call test (SpeechSynthesis +
 SpeechRecognition), real SMS via Twilio when keys are added in Settings.
 Without provider keys, messages/calls are clearly marked Simulated/Test.
 """
-import json, os, re, sqlite3, secrets, webbrowser, threading, base64
+import json, os, re, sqlite3, secrets, webbrowser, threading, base64, hashlib
 import urllib.request, urllib.parse, urllib.error
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from http.cookies import SimpleCookie
@@ -35,7 +35,8 @@ def init_db():
       address TEXT, mobile TEXT, email TEXT, password TEXT);
     CREATE TABLE IF NOT EXISTS staff(
       id INTEGER PRIMARY KEY AUTOINCREMENT, hospital_pk INTEGER, name TEXT,
-      mobile TEXT, role TEXT, login_on INTEGER DEFAULT 1);
+      mobile TEXT, role TEXT, login_on INTEGER DEFAULT 1,
+      staff_id TEXT, password TEXT);
     CREATE TABLE IF NOT EXISTS patients(
       id INTEGER PRIMARY KEY AUTOINCREMENT, hospital_pk INTEGER, patient_id TEXT,
       name TEXT, age INTEGER, gender TEXT, mobile TEXT, disease TEXT,
@@ -70,11 +71,17 @@ def init_db():
       otp TEXT, used INTEGER DEFAULT 0, created_at TEXT);
     CREATE TABLE IF NOT EXISTS reports(
       id INTEGER PRIMARY KEY AUTOINCREMENT, hospital_pk INTEGER, patient_pk INTEGER,
-      patient_id TEXT, name TEXT, created_by TEXT, created_at TEXT);
+      patient_id TEXT, name TEXT, created_by TEXT, created_at TEXT,
+      result TEXT, role TEXT, file_name TEXT);
     """)
     # v2 column upgrades on old DBs (safe if already present)
     for stmt in ("ALTER TABLE alerts ADD COLUMN resolved INTEGER DEFAULT 0",
-                 "ALTER TABLE alerts ADD COLUMN source TEXT DEFAULT 'Message'"):
+                 "ALTER TABLE alerts ADD COLUMN source TEXT DEFAULT 'Message'",
+                 "ALTER TABLE staff ADD COLUMN staff_id TEXT",
+                 "ALTER TABLE staff ADD COLUMN password TEXT",
+                 "ALTER TABLE reports ADD COLUMN result TEXT",
+                 "ALTER TABLE reports ADD COLUMN role TEXT",
+                 "ALTER TABLE reports ADD COLUMN file_name TEXT"):
         try: c.execute(stmt)
         except Exception: pass
     conn.commit()
@@ -115,6 +122,10 @@ def check_otp(conn, kind, identifier, otp):
     return True
 
 OTP_NOTE = "shown here because SMS is not connected yet"
+
+def hash_pw(pw, salt):
+    """Staff passwords are stored hashed (never plain text). Salt = Staff ID."""
+    return hashlib.sha256(((salt or "") + ":" + (pw or "")).encode("utf-8")).hexdigest()
 
 def password_ok(pw):
     if len(pw or "") < 10: return "Password must be at least 10 characters."
@@ -287,7 +298,10 @@ class Handler(BaseHTTPRequestHandler):
                                        "has_call_keys": bool(s.get("call_sid") and s.get("call_token") and s.get("call_from"))})
             if path == "/api/staff":
                 if sess["role"]!="Doctor": return self.send_json({"error":"Doctor only"},403)
-                return self.send_json({"staff":[dict(r) for r in conn.execute("SELECT * FROM staff WHERE hospital_pk=? ORDER BY id",(hid,))]})
+                rows=[]
+                for r in conn.execute("SELECT * FROM staff WHERE hospital_pk=? ORDER BY id",(hid,)):
+                    d=dict(r); d.pop("password",None); rows.append(d)
+                return self.send_json({"staff":rows})
             if path == "/api/activity":
                 return self.send_json({"activity":[dict(r) for r in conn.execute("SELECT * FROM activity WHERE hospital_pk=? ORDER BY id DESC LIMIT 100",(hid,))]})
             if path == "/api/summaries":
@@ -305,19 +319,16 @@ class Handler(BaseHTTPRequestHandler):
                 cookie = self.new_session(conn, h["id"], "Doctor ("+h["name"]+")", "Doctor")
                 log_activity(conn,h["id"],"Doctor","Doctor logged in"); conn.commit()
                 return self.send_json({"ok":True,"role":"Doctor"},cookie=cookie)
-            if path == "/api/login/staff/request":
-                mobile=(body.get("mobile") or "").strip()
-                s = conn.execute("SELECT * FROM staff WHERE mobile=?", (mobile,)).fetchone()
-                if not s: return self.send_json({"error":"This mobile number is not added as staff. Ask the doctor to add you."},401)
-                if not s["login_on"]: return self.send_json({"error":"Your login is OFF. Please contact the doctor."},403)
-                otp = make_otp(conn, "staff", mobile)
-                return self.send_json({"ok":True,"otp_shown":otp,"message":f"Your OTP is {otp} ({OTP_NOTE})"})
             if path == "/api/login/staff":
-                mobile=(body.get("mobile") or "").strip(); otp=(body.get("otp") or "").strip()
-                s = conn.execute("SELECT * FROM staff WHERE mobile=?", (mobile,)).fetchone()
-                if not s: return self.send_json({"error":"This mobile number is not added as staff. Ask the doctor to add you."},401)
+                sid=(body.get("staff_id") or "").strip().lower(); pw=body.get("password") or ""
+                if not sid or not pw: return self.send_json({"error":"Enter your Staff ID and password (given by the doctor)."},400)
+                cands = conn.execute("SELECT * FROM staff WHERE lower(staff_id)=?", (sid,)).fetchall()
+                if not cands: return self.send_json({"error":"This Staff ID is not added. Ask the doctor to add you."},401)
+                matches = [s for s in cands if s["password"] and s["password"] == hash_pw(pw, s["staff_id"])]
+                if not matches: return self.send_json({"error":"Wrong Staff ID or password."},401)
+                if len(matches) > 1: return self.send_json({"error":"This Staff ID exists in more than one hospital. Ask the doctor for a different Staff ID."},401)
+                s = matches[0]
                 if not s["login_on"]: return self.send_json({"error":"Your login is OFF. Please contact the doctor."},403)
-                if not check_otp(conn, "staff", mobile, otp): return self.send_json({"error":"Wrong OTP. Please request a new OTP and try again."},401)
                 cookie = self.new_session(conn, s["hospital_pk"], s["name"], s["role"])
                 log_activity(conn,s["hospital_pk"],s["name"],f"Staff logged in ({s['role']})"); conn.commit()
                 return self.send_json({"ok":True,"role":s["role"]},cookie=cookie)
@@ -387,14 +398,19 @@ class Handler(BaseHTTPRequestHandler):
                     conn.execute("UPDATE messages SET status='Stopped' WHERE patient_pk=? AND status='Scheduled'", (ppk,))
                     log_activity(conn,hid,who,f"Stopped all messages for {p['patient_id']}")
                 else:
-                    rname=body.get("report_name") or "report.pdf"
-                    conn.execute("UPDATE patients SET report_name=? WHERE id=?", (rname,ppk))
-                    conn.execute("INSERT INTO reports(hospital_pk,patient_pk,patient_id,name,created_by,created_at) VALUES(?,?,?,?,?,?)",
-                                 (hid,ppk,p["patient_id"],rname,who,now_iso()))
+                    test_name=(body.get("test_name") or body.get("report_name") or "").strip()
+                    if not test_name: return self.send_json({"error":"Test name is required (e.g. Blood Sugar)."},400)
+                    result=(body.get("result") or "").strip()
+                    file_name=(body.get("file_name") or body.get("report_name") or "").strip()
+                    uploader = "Doctor" if sess["role"]=="Doctor" else who
+                    if file_name:
+                        conn.execute("UPDATE patients SET report_name=? WHERE id=?", (file_name,ppk))
+                    conn.execute("INSERT INTO reports(hospital_pk,patient_pk,patient_id,name,created_by,created_at,result,role,file_name) VALUES(?,?,?,?,?,?,?,?,?)",
+                                 (hid,ppk,p["patient_id"],test_name,uploader,now_iso(),result,sess["role"],file_name))
                     conn.execute("""INSERT INTO messages(hospital_pk,patient_pk,patient_id,type,body,status,automatic,scheduled_at,created_by,created_at)
                       VALUES(?,?,?,?,?,'Scheduled',1,?,'System',?)""",
                       (hid,ppk,p["patient_id"],"Report Ready",f"Namaste {p['name'].split()[0]} ji, aapki report taiyaar hai. Kripya hospital aakar le lein.",now_iso(),now_iso()))
-                    log_activity(conn,hid,who,f"Report added for {p['patient_id']} ({rname})")
+                    log_activity(conn,hid,who,f"{uploader} uploaded test result {test_name} for {p['patient_id']}")
                 conn.commit(); return self.send_json({"ok":True})
             if path == "/api/messages/send":
                 ppk=int(body.get("patient_pk") or 0)
@@ -491,9 +507,28 @@ class Handler(BaseHTTPRequestHandler):
                 role = (body.get("role") or "").strip()
                 if not role: return self.send_json({"error":"Role is required — choose a role or type one"},400)
                 if len(role) > 40: return self.send_json({"error":"Role is too long (max 40 characters)"},400)
-                conn.execute("INSERT INTO staff(hospital_pk,name,mobile,role,login_on) VALUES(?,?,?,?,1)",
-                    (hid,(body.get("name") or "").strip(),(body.get("mobile") or "").strip(),role))
-                log_activity(conn,hid,who,f"Added staff {(body.get('name') or '').strip()} ({role})"); conn.commit()
+                sname=(body.get("name") or "").strip()
+                if not sname: return self.send_json({"error":"Staff name is required."},400)
+                sid=(body.get("staff_id") or "").strip().lower()
+                if not sid: return self.send_json({"error":"Staff ID is required (e.g. sunita01)."},400)
+                if not re.fullmatch(r"[a-z0-9_]+", sid): return self.send_json({"error":"Staff ID must be small letters, numbers or underscore only."},400)
+                if conn.execute("SELECT 1 FROM staff WHERE hospital_pk=? AND lower(staff_id)=?", (hid,sid)).fetchone():
+                    return self.send_json({"error":"This Staff ID is already used in your hospital. Choose another."},400)
+                spw=body.get("password") or ""
+                if len(spw) < 4: return self.send_json({"error":"Staff password must be at least 4 characters."},400)
+                conn.execute("INSERT INTO staff(hospital_pk,name,mobile,role,login_on,staff_id,password) VALUES(?,?,?,?,1,?,?)",
+                    (hid,sname,(body.get("mobile") or "").strip(),role,sid,hash_pw(spw,sid)))
+                log_activity(conn,hid,who,f"Added staff {sname} ({role}, ID {sid})"); conn.commit()
+                return self.send_json({"ok":True,"staff_id":sid})
+            m = re.match(r"/api/staff/(\d+)/reset-password$", path)
+            if m:
+                if sess["role"]!="Doctor": return self.send_json({"error":"Doctor only"},403)
+                s=conn.execute("SELECT * FROM staff WHERE id=? AND hospital_pk=?",(int(m.group(1)),hid)).fetchone()
+                if not s: return self.send_json({"error":"Staff not found"},404)
+                npw=body.get("new_password") or ""
+                if len(npw) < 4: return self.send_json({"error":"New password must be at least 4 characters."},400)
+                conn.execute("UPDATE staff SET password=? WHERE id=?", (hash_pw(npw,s["staff_id"]),s["id"]))
+                log_activity(conn,hid,who,f"Reset password for staff {s['name']} ({s['staff_id']})"); conn.commit()
                 return self.send_json({"ok":True})
             m = re.match(r"/api/staff/(\d+)/toggle$", path)
             if m:
@@ -800,10 +835,8 @@ details summary{color:#C084FC}
     <button class="btn" onclick="doctorLogin()">Login as Doctor</button>
   </div>
   <div id="authStaff" class="hidden">
-    <label>Mobile Number</label><input id="s_mobile" placeholder="10-digit mobile number">
-    <button class="btn alt" onclick="sendStaffOtp()">Send OTP</button>
-    <div class="ok" id="staffOtpMsg"></div>
-    <label>OTP</label><input id="s_otp" placeholder="4-digit OTP">
+    <label>Staff ID (given by the doctor)</label><input id="s_sid" placeholder="e.g. sunita01">
+    <label>Password</label><input id="s_pw" type="password">
     <button class="btn" onclick="staffLogin()">Login as Staff</button>
   </div>
   <div id="authRegister" class="hidden">
@@ -877,7 +910,7 @@ details summary{color:#C084FC}
           <div class="ph-icon"><svg width="38" height="38" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8"/></svg></div>
           <span class="eyebrow violet">Patient Details</span>
           <h3>Select a patient from the list to see details</h3>
-          <p>Click any patient on the left — their medicine, messages, calls, reports and edit options will open here.</p>
+          <p>Click any patient on the left — their medicine, messages, calls, test results and edit options will open here.</p>
         </div>
         <div id="patDetailWrap" class="hidden">
           <div class="glass card" id="patHeader" style="margin-top:0"></div>
@@ -979,10 +1012,12 @@ details summary{color:#C084FC}
 
   <!-- STAFF -->
   <section id="page-staff" class="page hidden">
-    <div class="pagehead"><div><span class="eyebrow">Staff</span><h2>Staff</h2><p>Doctor only. Staff login by mobile + OTP — staff never needs the doctor password.</p></div></div>
+    <div class="pagehead"><div><span class="eyebrow">Staff</span><h2>Staff</h2><p>Doctor only. You create each staff member's Staff ID + password — they login with those. Staff never needs the doctor password.</p></div></div>
     <div class="glass card"><h3>Add Staff</h3>
-      <div class="fgrid"><div><label>Name</label><input id="st_name"></div>
-      <div><label>Mobile</label><input id="st_mobile"></div>
+      <div class="fgrid"><div><label>Staff Name</label><input id="st_name"></div>
+      <div><label>Staff ID (small letters/numbers, e.g. sunita01)</label><input id="st_sid" placeholder="sunita01"></div>
+      <div><label>Password (set by you, min 4 characters)</label><input id="st_pw" type="password"></div>
+      <div><label>Mobile (optional, contact only)</label><input id="st_mobile"></div>
       <div><label>Role</label><select id="st_role" onchange="staffRoleChanged()"><option>Doctor</option><option>Nurse</option><option>Receptionist</option><option>Pharmacist</option><option>Lab Technician</option><option>Compounder</option><option>Ward Boy</option><option>Manager</option><option>Other</option></select></div>
       <div id="st_role_custom_wrap" class="hidden"><label>Type role</label><input id="st_role_custom" placeholder="e.g. X-Ray Technician" maxlength="40"></div></div>
       <button class="btn" onclick="addStaff()">Add Staff</button></div>
@@ -1059,10 +1094,9 @@ function showAuth(which){
     $('tab'+x[0].toUpperCase()+x.slice(1)).classList.toggle('on',x===which);});
   err('authErr','');
 }
-async function sendStaffOtp(){try{err('authErr','');let r=await api('/api/login/staff/request','POST',{mobile:$('s_mobile').value.trim()});okbox('staffOtpMsg',r.message||('Your OTP is '+r.otp_shown))}catch(e){err('authErr',e.message)}}
 async function firstRunCheck(){try{let r=await (await fetch('/api/status')).json();if(!r.has_hospital){showAuth('register');$('authEyebrow').textContent='First setup';$('authTitle').textContent='Create your hospital account';$('authSub').textContent='No account yet — create your hospital account to start. You will add your own staff and patients after login.'}}catch(e){}}
 async function doctorLogin(){try{await api('/api/login/doctor','POST',{hospital_id:$('d_hid').value,password:$('d_pw').value});enterApp()}catch(e){err('authErr',e.message)}}
-async function staffLogin(){try{await api('/api/login/staff','POST',{mobile:$('s_mobile').value,otp:$('s_otp').value});enterApp()}catch(e){err('authErr',e.message)}}
+async function staffLogin(){try{await api('/api/login/staff','POST',{staff_id:$('s_sid').value.trim(),password:$('s_pw').value});enterApp()}catch(e){err('authErr',e.message)}}
 async function register(){try{await api('/api/register','POST',{name:$('r_name').value,address:$('r_address').value,hospital_id:$('r_hid').value,mobile:$('r_mobile').value,email:$('r_email').value,password:$('r_pw').value});$('authEyebrow').textContent='Welcome back';$('authTitle').textContent='Login to your hospital';$('authSub').textContent='Doctor and staff have separate logins. Staff never needs the doctor password.';okbox('authOk','Account created. Now login as Doctor.');showAuth('doctor')}catch(e){err('authErr',e.message)}}
 async function forgotReq(){try{let d=await api('/api/forgot/request','POST',{identifier:$('f_id').value});okbox('authOk',d.message)}catch(e){err('authErr',e.message)}}
 async function forgotReset(){try{await api('/api/forgot/reset','POST',{identifier:$('f_id').value,otp:$('f_otp').value,new_password:$('f_pw').value});okbox('authOk','Password changed. Login now.');showAuth('doctor')}catch(e){err('authErr',e.message)}}
@@ -1158,7 +1192,7 @@ function renderPatient(){
   $('patHeader').innerHTML='<div class="rowflex"><div class="avatar" style="width:72px;height:72px;font-size:26px">'+initials(p.name)+'</div><div style="flex:1;min-width:220px"><span class="eyebrow">Patient</span><h2 class="serif" style="margin:0 0 8px;font-size:34px;line-height:1.15">'+esc(p.name)+'</h2><span class="pid-label">'+esc(p.patient_id)+'</span> <span class="badge grey">'+esc(p.disease||'—')+'</span> <span class="badge">'+esc(p.language)+'</span> <span class="badge '+(p.consent?'green':'amber')+'">'+(p.consent?'Consent: Yes':'Consent: Not recorded')+'</span>'+(p.messages_off?' <span class="badge red">Messages OFF</span>':'')+'<div class="muted small" style="margin-top:8px">Age '+p.age+' · '+esc(p.gender)+' · Mobile '+esc(p.mobile)+'<br>Follow-up: '+esc((p.followup_at||'—').replace('T',' '))+'</div></div></div>'
   +'<div class="qstats"><div class="qstat"><b style="color:var(--teal)">'+((p.medicine_times||[]).length)+'</b><span>Medicine Times / Day</span></div><div class="qstat"><b style="color:#93C5FD">'+sentCount+'</b><span>Messages Sent</span></div><div class="qstat"><b style="color:#C084FC">'+CURPAT.calls.length+'</b><span>Calls Done</span></div><div class="qstat"><b style="color:var(--red)">'+activeAlerts+'</b><span>Active Alerts</span></div></div>'
   +'<div style="margin-top:18px"><button class="btn violet" onclick="startCallFor('+p.id+')">Call Patient</button><button class="btn" onclick="goSendMessage('+p.id+')">Send Message</button><button class="btn alt" onclick="CURTAB=\'edit\';renderPatient()">Edit</button><button class="btn red" onclick="stopAll('+p.id+')">Stop All Messages</button></div>';
-  let tabs=[['overview','Overview'],['medicine','Medicine'],['messages','Messages'],['calls','Calls'],['reports','Reports'],['edit','Edit']];
+  let tabs=[['overview','Overview'],['medicine','Medicine'],['messages','Messages'],['calls','Calls'],['reports','Test Results'],['edit','Edit']];
   $('patTabs').innerHTML=tabs.map(t=>'<div class="ptab '+(CURTAB===t[0]?'on':'')+'" onclick="CURTAB=\''+t[0]+'\';renderPatient()">'+t[1]+'</div>').join('');
   let b=$('patTabBody');
   if(CURTAB==='overview'){
@@ -1180,7 +1214,7 @@ function renderPatient(){
   } else if(CURTAB==='calls'){
     b.innerHTML='<div class="glass card"><span class="eyebrow">Voice Calls</span><h3>Call Log — this patient</h3><button class="btn violet" onclick="startCallFor('+p.id+')">Call Patient</button>'+(CURPAT.calls.length?CURPAT.calls.map(callHtml).join(''):'<div class="empty" style="margin-top:16px"><b>No calls yet</b>Press Call Patient to start the first voice call test.</div>')+'</div>';
   } else if(CURTAB==='reports'){
-    b.innerHTML='<div class="glass card"><span class="eyebrow">Reports</span><h3>Reports — this patient</h3>'+(CURPAT.reports.length?CURPAT.reports.map(r=>'<div class="titem"><b>'+esc(r.name)+'</b> <small class="muted">'+esc(r.created_at)+' by '+esc(r.created_by||'')+'</small></div>').join(''):(p.report_name?'<div class="titem"><b>'+esc(p.report_name)+'</b></div>':'<div class="empty"><b>No reports yet</b>Add a report below — a Report Ready message is scheduled automatically.</div>'))+'<h4>Add Report</h4><input id="repName" placeholder="blood-test.pdf"><button class="btn small" onclick="addReport('+p.id+')">Add Report (auto Report Ready message)</button></div>';
+    b.innerHTML='<div class="glass card"><span class="eyebrow">Test Results</span><h3>Test Results — this patient</h3>'+(CURPAT.reports.length?CURPAT.reports.map(r=>'<div class="titem"><b>'+esc(r.name)+'</b>'+(r.result?'<br>Result: '+esc(r.result):'')+(r.file_name?'<br><small class="muted">File: '+esc(r.file_name)+'</small>':'')+'<br><small class="muted">Uploaded by '+esc(r.created_by==='Doctor'?'Doctor':((r.created_by||'')+(r.role?' ('+r.role+')':'')))+' — '+esc((r.created_at||'').replace('T',' '))+'</small></div>').join(''):(p.report_name?'<div class="titem"><b>'+esc(p.report_name)+'</b></div>':'<div class="empty"><b>No test results yet</b>Upload the first test result below — a Report Ready message is scheduled automatically.</div>'))+'<h4>Upload Test Result</h4><label>Test Name</label><input id="repTest" placeholder="e.g. Blood Sugar, X-Ray"><label>Result</label><input id="repResult" placeholder="e.g. Fasting 118 mg/dL"><label>Report Photo / File Name (optional)</label><input id="repFile" placeholder="blood-test.pdf"><button class="btn small" onclick="addReport('+p.id+')">Upload Test Result (auto Report Ready message)</button></div>';
   } else if(CURTAB==='edit'){
     b.innerHTML='<div class="glass card"><h3>Edit Patient</h3><div class="fgrid">'
     +fld('e_name','Name',p.name)+fld('e_age','Age',p.age,'number')
@@ -1206,7 +1240,7 @@ async function saveEdit(id){
 }
 async function sendMsg(id,type){try{let d=await api('/api/messages/send','POST',{patient_pk:id,type});alert(type+' — '+d.status+'. '+d.detail);if(CURPAT&&CURPAT.patient.id===id)openPatient(id);loadDash()}catch(e){alert(e.message)}}
 async function customMsg(id){let t=prompt('Custom message text:');if(!t)return;try{let d=await api('/api/messages/send','POST',{patient_pk:id,type:'Custom',body:t});alert('Custom message — '+d.status)}catch(e){alert(e.message)}}
-async function addReport(id){let n=($('repName')?$('repName').value:'')||prompt('Report file name:','blood-test.pdf');if(!n)return;await api('/api/patients/'+id+'/report','POST',{report_name:n});alert('Report added. Report Ready message scheduled.');openPatient(id)}
+async function addReport(id){let t=$('repTest')?$('repTest').value.trim():'';if(!t){alert('Test name is required (e.g. Blood Sugar).');return}try{await api('/api/patients/'+id+'/report','POST',{test_name:t,result:$('repResult')?$('repResult').value.trim():'',file_name:$('repFile')?$('repFile').value.trim():''});alert('Test result uploaded. Report Ready message scheduled.');openPatient(id)}catch(e){alert(e.message)}}
 async function stopAll(id){if(!confirm('Stop all messages for this patient?'))return;await api('/api/patients/'+id+'/stop','POST',{});loadPatients();if(CURPAT&&CURPAT.patient.id===id)openPatient(id)}
 async function simulateReply(id){let t=$('replyBox').value;if(!t)return;let d=await api('/api/reply/simulate','POST',{patient_pk:id,text:t});alert(d.alert?'RED ALERT created! Check Alerts.':'Reply saved quietly (no alert).');openPatient(id);loadDash()}
 /* ---------- Messages page ---------- */
@@ -1364,11 +1398,12 @@ async function endCall(){
 async function loadStaff(){
   if(ME.role!=='Doctor')return;
   let d=await api('/api/staff');
-  $('staffList').innerHTML=d.staff.length?d.staff.map(s=>'<div class="glass pcard"><div class="rowflex"><div class="avatar">'+initials(s.name)+'</div><div><b>'+esc(s.name)+'</b><br><span class="badge">'+esc(s.role)+'</span> <span class="badge '+(s.login_on?'green':'red')+'">Login '+(s.login_on?'ON':'OFF')+'</span></div></div><p class="muted small">Mobile: '+esc(s.mobile)+'</p><button class="btn small '+(s.login_on?'red':'green')+'" onclick="toggleStaff('+s.id+')">'+(s.login_on?'Turn Login OFF':'Turn Login ON')+'</button></div>').join(''):'<div class="empty"><b>No staff yet</b>Add your first staff member above — they login with mobile + OTP.</div>';
+  $('staffList').innerHTML=d.staff.length?d.staff.map(s=>'<div class="glass pcard"><div class="rowflex"><div class="avatar">'+initials(s.name)+'</div><div><b>'+esc(s.name)+'</b><br><span class="badge">'+esc(s.role)+'</span> <span class="badge '+(s.login_on?'green':'red')+'">Login '+(s.login_on?'ON':'OFF')+'</span></div></div><p class="muted small">Staff ID: <b>'+esc(s.staff_id||'—')+'</b>'+(s.mobile?'<br>Mobile: '+esc(s.mobile):'')+'</p><button class="btn small '+(s.login_on?'red':'green')+'" onclick="toggleStaff('+s.id+')">'+(s.login_on?'Turn Login OFF':'Turn Login ON')+'</button><button class="btn small alt" onclick="resetStaffPw('+s.id+')">Reset Password</button></div>').join(''):'<div class="empty"><b>No staff yet</b>Add your first staff member above — you set their Staff ID + password, and they login with those.</div>';
 }
 function staffRoleChanged(){$('st_role_custom_wrap').classList.toggle('hidden',$('st_role').value!=='Other');if($('st_role').value==='Other')$('st_role_custom').focus()}
-async function addStaff(){let role=$('st_role').value==='Other'?$('st_role_custom').value.trim():$('st_role').value;if(!role){alert('Please type the role');return}try{await api('/api/staff','POST',{name:$('st_name').value.trim(),mobile:$('st_mobile').value.trim(),role:role});$('st_name').value='';$('st_mobile').value='';$('st_role_custom').value='';$('st_role').value='Doctor';staffRoleChanged();loadStaff()}catch(e){alert(e.message)}}
+async function addStaff(){let role=$('st_role').value==='Other'?$('st_role_custom').value.trim():$('st_role').value;if(!role){alert('Please type the role');return}try{let d=await api('/api/staff','POST',{name:$('st_name').value.trim(),staff_id:$('st_sid').value.trim(),password:$('st_pw').value,mobile:$('st_mobile').value.trim(),role:role});alert('Staff added. Tell them: Staff ID = '+d.staff_id+' (password is the one you set).');$('st_name').value='';$('st_sid').value='';$('st_pw').value='';$('st_mobile').value='';$('st_role_custom').value='';$('st_role').value='Doctor';staffRoleChanged();loadStaff()}catch(e){alert(e.message)}}
 async function toggleStaff(id){await api('/api/staff/'+id+'/toggle','POST',{});loadStaff()}
+async function resetStaffPw(id){let np=prompt('New password for this staff member (min 4 characters):');if(!np)return;try{await api('/api/staff/'+id+'/reset-password','POST',{new_password:np});alert('Password reset. Tell the staff member the new password.')}catch(e){alert(e.message)}}
 async function loadAct(){let d=await api('/api/activity');$('actList').innerHTML=d.activity.length?d.activity.map(a=>'<div class="titem"><b>'+esc(a.who)+'</b> — '+esc(a.what)+'<br><small class="muted">'+esc(a.created_at)+'</small></div>').join(''):'No activity yet.'}
 async function loadSettings(){
   let d=await api('/api/settings');let s=d.settings||{};
