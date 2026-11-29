@@ -2,12 +2,14 @@
 
 Patient care messages **and voice calls** for small hospitals and clinics. Staff add a patient, and the system sends medicine reminders, follow-up messages, report-ready messages and extra-test messages — plus Hindi voice calls that ask fixed questions. The nurse only sees a red alert when something is wrong — a helper, not a burden.
 
-## Design v2 (dark premium editorial restyle)
+## Design v3 (big premium editorial upgrade)
 
-- **Dark premium look** — near-black background, violet-to-teal silk gradient hero/login panel, halftone dot texture, hairline borders, glassy dark cards. Original design inspired by premium editorial spacing principles (not copied from any site).
-- **Whitespace first** — big spacious pages, generous padding, short text blocks, left-aligned content.
-- **Editorial typography** — big light headlines, small uppercase eyebrow labels above every section, serif (Georgia) patient names, large light numerals (01–06) on dashboard stat cards.
-- **Motion** — slow fade-rise page transitions, rotating taglines on the login hero, thin marquee band on the dashboard, subtle floating gradient blobs. No bouncing.
+- **Dark premium look** — near-black background, richer animated violet→teal→blue silk mesh gradient hero/login panel, halftone dot texture, hairline borders, glassy dark cards with a soft inner top highlight. Original design inspired by premium editorial spacing principles (not copied from any site).
+- **Big pages, whitespace first** — wider layout (up to 1500px), large page padding, big hero statement blocks, roomy cards and wide gaps between sections. Nothing feels cramped.
+- **Premium typography** — extra-large light headlines (login hero up to 72px), big light page titles and stat numerals, small uppercase eyebrow labels above every section, serif (Georgia) patient names and taglines, calm 1.65 line-height body text.
+- **Premium colour** — deep violet silk with teal and a hint of blue, slowly flowing; gradient pill buttons with a soft violet glow; gradient-ring avatars; purple only for active/hover/glow, red only for alerts.
+- **Motion** — slow fade-rise page transitions, rotating taglines on the login hero, thin marquee band on the dashboard, floating blurred colour blobs. No bouncing.
+- **Premium motion upgrade** — the silk gradient slowly flows (animated violet→teal), panels and cards rise in one after another (staggered fade-rise entrances on login, dashboard and patient cards), cards lift with a violet glow on hover, gradient buttons get a light shine sweep on hover, and the sidebar nav slides gently on hover. Motion stays slow and tasteful, and respects the system "reduce motion" setting.
 - **Login** — split screen: silk gradient panel with headline + rotating taglines on the left, clean underline-style forms on the right. The login screen shows **Doctor Login and Staff Login side by side** (Doctor left, Staff right), with **Create Account** centered in the middle below them. All three panels are the same size. **Forgot Password** is a link under Doctor Login. On first run (no account yet) a "New hospital? Create account below" hint is shown under the doctor login. On phone screens the panels stack: Doctor, then Staff, then Create Account.
 - Buttons are violet→teal gradient pills with an arrow; purple is used only for active/hover states, teal for health/success, red only for alerts. Touch targets stay big (44px+) for nurse use.
 
