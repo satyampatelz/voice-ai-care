@@ -8,7 +8,7 @@ Patient care messages **and voice calls** for small hospitals and clinics. Staff
 - **Whitespace first** — big spacious pages, generous padding, short text blocks, left-aligned content.
 - **Editorial typography** — big light headlines, small uppercase eyebrow labels above every section, serif (Georgia) patient names, large light numerals (01–06) on dashboard stat cards.
 - **Motion** — slow fade-rise page transitions, rotating taglines on the login hero, thin marquee band on the dashboard, subtle floating gradient blobs. No bouncing.
-- **Login** — split screen: silk gradient panel with headline + rotating taglines on the left, clean underline-style form on the right. The login screen always opens on **Doctor Login** first, with **Create Account** below it (and Staff Login + Forgot Password tabs). On first run (no account yet) a "New hospital? Create account below" hint is shown under the doctor login.
+- **Login** — split screen: silk gradient panel with headline + rotating taglines on the left, clean underline-style forms on the right. The login screen shows **Doctor Login and Staff Login side by side** (Doctor left, Staff right), with **Create Account** below them. All three panels are the same size. **Forgot Password** is a link under Doctor Login. On first run (no account yet) a "New hospital? Create account below" hint is shown under the doctor login. On phone screens the panels stack: Doctor, then Staff, then Create Account.
 - Buttons are violet→teal gradient pills with an arrow; purple is used only for active/hover states, teal for health/success, red only for alerts. Touch targets stay big (44px+) for nurse use.
 
 All features, logins, APIs and data are unchanged — this is a visual restyle only. Old `voicecare.db` keeps working.
@@ -30,9 +30,9 @@ All features, logins, APIs and data are unchanged — this is a visual restyle o
 This app starts **completely clean**: no demo hospital, no sample patients. You create everything yourself.
 
 1. Start the app (steps below) and open it in your browser.
-2. The login screen opens on **Doctor Login** first. First time, tap **Create Account** (below Doctor Login — the "New hospital? Create account below" hint). Fill: Hospital/Clinic Name, Address, your own Unique Hospital ID (small letters, e.g. `myclinic`), Mobile, Email, and a password. **Doctor password rule:** at least **2 capital letters, 2 small letters, 2 numbers and 2 special characters (like @ # $)** — the app tells you exactly what is missing if the password is weak. (This rule is for the doctor password only; staff passwords just need 4+ characters.)
+2. The login screen shows **Doctor Login (left) and Staff Login (right)** side by side. First time, use the **Create Account** section below them (the "New hospital? Create account below" hint under Doctor Login scrolls to it). Fill: Hospital/Clinic Name, Address, your own Unique Hospital ID (small letters, e.g. `myclinic`), Mobile, Email, and a password. **Doctor password rule:** at least **2 capital letters, 2 small letters, 2 numbers and 2 special characters (like @ # $)** — the app tells you exactly what is missing if the password is weak. (This rule is for the doctor password only; staff passwords just need 4+ characters.)
 3. Login as Doctor with your Hospital ID + password. The dashboard starts empty — use **Add New Patient** to add your first real patient.
-4. Add staff from the **Staff** page: Staff Name, **Staff ID** (you choose it, small letters/numbers, e.g. `sunita01`), **Password** (you set it), Mobile (optional, contact only), and Role. Role dropdown has Doctor, Nurse, Receptionist, Pharmacist, Lab Technician, Compounder, Ward Boy, Manager — or choose **Other** and type any custom role (e.g. "X-Ray Technician"). **Staff login = Staff ID + password** (the ones you created — tell the staff member both). Staff passwords are stored hashed, never in plain text. From the Staff page you can turn any staff login ON/OFF and **Reset Password** for a staff member anytime. Doctor login is only Hospital ID + password (no OTP); **Forgot Password** tab resets the doctor password with an OTP.
+4. Add staff from the **Staff** page: Staff Name, **Staff ID** (you choose it, small letters/numbers, e.g. `sunita01`), **Password** (you set it), Mobile (optional, contact only), and Role. Role dropdown has Doctor, Nurse, Receptionist, Pharmacist, Lab Technician, Compounder, Ward Boy, Manager — or choose **Other** and type any custom role (e.g. "X-Ray Technician"). **Staff login = Staff ID + password** (the ones you created — tell the staff member both). Staff passwords are stored hashed, never in plain text. From the Staff page you can turn any staff login ON/OFF and **Reset Password** for a staff member anytime. Doctor login is only Hospital ID + password (no OTP); the **Forgot Password?** link under Doctor Login resets the doctor password with an OTP.
 5. Forgot password works the same way: Send OTP → OTP is shown on screen until SMS is connected → set a new password (same doctor password rule: 2 capital, 2 small, 2 numbers, 2 special characters).
 
 **Reset everything:** stop the app, delete `voicecare.db`, start again — back to a clean first run.
@@ -45,7 +45,7 @@ This app starts **completely clean**: no demo hospital, no sample patients. You 
 4. Double-click **setup.bat** once. It only checks that Python is installed — no installs happen.
 5. Double-click **run.bat**. Keep that black window open.
 6. Your browser opens **http://127.0.0.1:8765** automatically. If it does not, open that address yourself.
-7. First time: the login screen opens on Doctor Login — tap **Create Account** below it to create your hospital account (see above), then login and add your staff and patients.
+7. First time: the login screen shows Doctor Login and Staff Login side by side — use the **Create Account** section below them to create your hospital account (see above), then login and add your staff and patients.
 
 **To stop:** close the run.bat window, or press `Ctrl+C` in it.
 
@@ -104,7 +104,7 @@ All data is saved in one file next to `app.py`: **`voicecare.db`** (created auto
 
 ## What to test
 
-1. First run → Doctor Login opens first (with "New hospital? Create account below" hint) → Create Account below it (try a weak password like `abc123` — it should be rejected naming what's missing; a password with 2 capital + 2 small + 2 numbers + 2 special characters works) → Doctor login → empty Dashboard with friendly empty states.
+1. First run → Doctor Login + Staff Login side by side (with "New hospital? Create account below" hint) → Create Account below them (try a weak password like `abc123` — it should be rejected naming what's missing; a password with 2 capital + 2 small + 2 numbers + 2 special characters works) → Doctor login → empty Dashboard with friendly empty states.
 2. Patients → click a patient in the left list → details open on the right → check tabs (Overview, Medicine, Messages, Calls, Test Results, Edit) and the action buttons. As staff, upload a test result (Blood Sugar / Fasting 118) → login as doctor → the entry shows "Uploaded by <Staff Name> (Nurse) — date, time".
 3. Add New Patient → fill the sections (slip photo preview is available; fill details manually for now) → Save. Patient ID is automatic (Ramesh, 45, Male → `RAM45M`).
 4. Messages → compose and send. Only one automatic message goes per patient; more need a button.

@@ -654,7 +654,7 @@ a{color:var(--teal)}
 .tagline.out{opacity:0;transform:translateY(14px)}
 .authhero .sig{font-family:var(--serif);font-style:italic;color:var(--muted);font-size:16px;border-top:1px solid rgba(255,255,255,.14);padding-top:22px;max-width:460px}
 .authside{padding:72px 56px;display:flex;flex-direction:column;justify-content:center;background:var(--bg)}
-.authcard{width:100%;max-width:520px;margin:0 auto}
+.authcard{width:100%;max-width:760px;margin:0 auto}
 .authcard h2{font-size:32px;font-weight:500;margin:0 0 8px;letter-spacing:-.01em}
 .authcard .sub{color:var(--muted);font-size:15px;margin:0 0 34px}
 .tabs{display:flex;gap:22px;flex-wrap:wrap;margin-bottom:30px;border-bottom:1px solid var(--line);padding-bottom:0}
@@ -663,6 +663,14 @@ a{color:var(--teal)}
 .glass{background:var(--panel);border:1px solid var(--line);border-radius:20px}
 .authside input,.authside select{background:transparent;border:0;border-bottom:1px solid var(--line2);border-radius:0;padding:12px 2px;color:var(--ink)}
 .authside input:focus{outline:none;border-bottom-color:var(--violet2);box-shadow:0 1px 0 var(--violet2)}
+.loginrow{display:grid;grid-template-columns:1fr 1fr;gap:22px;margin-bottom:22px;align-items:start}
+.loginpanel{background:var(--panel);border:1px solid var(--line);border-radius:20px;padding:26px 24px}
+.loginpanel h3{font-size:20px;font-weight:550;margin:0 0 18px;letter-spacing:-.01em}
+.loginpanel .eyebrow{margin:0 0 8px}
+.createbox{background:var(--panel);border:1px solid var(--line);border-radius:20px;padding:26px 24px}
+.createbox .eyebrow{margin:0 0 8px}
+.createbox h3{font-size:20px;font-weight:550;margin:0 0 18px;letter-spacing:-.01em}
+.createbox .cgrid{display:grid;grid-template-columns:1fr 1fr;gap:2px 18px}
 .hero{text-align:left;padding:0}
 /* ---------- App shell ---------- */
 .shell{position:relative;z-index:2;display:grid;grid-template-columns:264px 1fr;min-height:100vh}
@@ -812,6 +820,8 @@ details summary{color:#C084FC}
  .authsplit{grid-template-columns:1fr;min-height:auto}
  .authhero{padding:44px 24px 30px;gap:28px}
  .authside{padding:34px 22px 60px}
+ .loginrow{grid-template-columns:1fr}
+ .createbox .cgrid{grid-template-columns:1fr}
  .bottomnav{display:flex;position:fixed;left:10px;right:10px;bottom:10px;z-index:50;background:rgba(10,10,13,.94);backdrop-filter:blur(14px);border:1px solid var(--line2);border-radius:20px;padding:8px;overflow-x:auto;gap:2px}
  .bottomnav button{flex:1;min-width:66px;border:0;background:transparent;border-radius:14px;padding:10px 4px;font-size:9.5px;letter-spacing:.12em;text-transform:uppercase;font-weight:700;color:var(--faint);cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:4px;min-height:52px;font-family:var(--sans)}
  .bottomnav button.on{color:#C084FC;background:rgba(138,59,195,.14)}
@@ -838,40 +848,52 @@ details summary{color:#C084FC}
     <span class="eyebrow" id="authEyebrow">Welcome back</span>
     <h2 id="authTitle">Login to your hospital</h2>
     <p class="sub" id="authSub">Doctor and staff have separate logins. Staff never needs the doctor password.</p>
-  <div class="tabs"><div class="tab on" id="tabDoctor" onclick="showAuth('doctor')">Doctor Login</div>
-  <div class="tab" id="tabRegister" onclick="showAuth('register')">Create Account</div>
-  <div class="tab" id="tabStaff" onclick="showAuth('staff')">Staff Login</div>
-  <div class="tab" id="tabForgot" onclick="showAuth('forgot')">Forgot Password</div></div>
   <div class="err" id="authErr"></div><div class="ok" id="authOk"></div>
-  <div id="authDoctor">
-    <label>Hospital ID (small letters)</label><input id="d_hid" placeholder="yourhospital">
-    <label>Password</label><input id="d_pw" type="password">
-    <button class="btn" onclick="doctorLogin()">Login as Doctor</button>
-    <p class="muted small" id="newHospitalHint" style="margin-top:18px">New hospital? <a href="#" onclick="showAuth('register');return false" style="color:#C084FC;font-weight:650">Create account below</a></p>
+  <div class="loginrow">
+   <div class="loginpanel" id="doctorPanel">
+    <span class="eyebrow">Doctor</span><h3>Doctor Login</h3>
+    <div id="authDoctor">
+      <label>Hospital ID (small letters)</label><input id="d_hid" placeholder="yourhospital">
+      <label>Password</label><input id="d_pw" type="password">
+      <button class="btn" onclick="doctorLogin()">Login as Doctor</button>
+      <p class="muted small" style="margin-top:14px"><a href="#" onclick="showAuth('forgot');return false" style="color:#C084FC;font-weight:650">Forgot Password?</a></p>
+      <p class="muted small" id="newHospitalHint" style="margin-top:8px">New hospital? <a href="#" onclick="showAuth('register');return false" style="color:#C084FC;font-weight:650">Create account below</a></p>
+    </div>
+    <div id="authForgot" class="hidden">
+      <label>Mobile / Email / Hospital ID</label><input id="f_id">
+      <button class="btn alt" onclick="forgotReq()">Send OTP</button>
+      <div class="ok" id="forgotOtpMsg"></div>
+      <label>OTP</label><input id="f_otp" placeholder="4-digit OTP">
+      <label>New Password</label><input id="f_pw" type="password">
+      <p class="muted small" style="margin:6px 0 0">Password must have 2 capital letters, 2 small letters, 2 numbers and 2 special characters (like @ # $)</p>
+      <button class="btn" onclick="forgotReset()">Set New Password</button>
+      <p class="muted small" style="margin-top:14px"><a href="#" onclick="showAuth('doctor');return false" style="color:#C084FC;font-weight:650">← Back to Doctor Login</a></p>
+    </div>
+   </div>
+   <div class="loginpanel" id="staffPanel">
+    <span class="eyebrow">Staff</span><h3>Staff Login</h3>
+    <div id="authStaff">
+      <label>Staff ID (given by the doctor)</label><input id="s_sid" placeholder="e.g. sunita01">
+      <label>Password</label><input id="s_pw" type="password">
+      <button class="btn" onclick="staffLogin()">Login as Staff</button>
+      <p class="muted small" style="margin-top:14px">Your Staff ID + password are created by the doctor. Staff never needs the doctor password.</p>
+    </div>
+   </div>
   </div>
-  <div id="authRegister" class="hidden">
-    <label>Hospital / Clinic Name</label><input id="r_name">
-    <label>Address</label><input id="r_address">
-    <label>Unique Hospital ID (small letters)</label><input id="r_hid" placeholder="myclinic">
-    <label>Mobile</label><input id="r_mobile">
-    <label>Email</label><input id="r_email">
-    <label>Password</label><input id="r_pw" type="password">
+  <div class="createbox" id="createBox">
+   <span class="eyebrow">New Hospital?</span><h3>Create Account</h3>
+   <div id="authRegister">
+    <div class="cgrid">
+     <div><label>Hospital / Clinic Name</label><input id="r_name"></div>
+     <div><label>Address</label><input id="r_address"></div>
+     <div><label>Unique Hospital ID (small letters)</label><input id="r_hid" placeholder="myclinic"></div>
+     <div><label>Mobile</label><input id="r_mobile"></div>
+     <div><label>Email</label><input id="r_email"></div>
+     <div><label>Password</label><input id="r_pw" type="password"></div>
+    </div>
     <p class="muted small" style="margin:6px 0 0">Password must have 2 capital letters, 2 small letters, 2 numbers and 2 special characters (like @ # $)</p>
     <button class="btn" onclick="register()">Create Account</button>
-  </div>
-  <div id="authStaff" class="hidden">
-    <label>Staff ID (given by the doctor)</label><input id="s_sid" placeholder="e.g. sunita01">
-    <label>Password</label><input id="s_pw" type="password">
-    <button class="btn" onclick="staffLogin()">Login as Staff</button>
-  </div>
-  <div id="authForgot" class="hidden">
-    <label>Mobile / Email / Hospital ID</label><input id="f_id">
-    <button class="btn alt" onclick="forgotReq()">Send OTP</button>
-    <div class="ok" id="forgotOtpMsg"></div>
-    <label>OTP</label><input id="f_otp" placeholder="4-digit OTP">
-    <label>New Password</label><input id="f_pw" type="password">
-    <p class="muted small" style="margin:6px 0 0">Password must have 2 capital letters, 2 small letters, 2 numbers and 2 special characters (like @ # $)</p>
-    <button class="btn" onclick="forgotReset()">Set New Password</button>
+   </div>
   </div>
    </div>
   </div>
@@ -1107,8 +1129,10 @@ async function api(path,method='GET',body){
   if(!r.ok) throw new Error(d.error||'Something went wrong'); return d;
 }
 function showAuth(which){
-  ['doctor','staff','register','forgot'].forEach(x=>{$('auth'+x[0].toUpperCase()+x.slice(1)).classList.toggle('hidden',x!==which);
-    $('tab'+x[0].toUpperCase()+x.slice(1)).classList.toggle('on',x===which);});
+  if(which==='forgot'){$('authDoctor').classList.add('hidden');$('authForgot').classList.remove('hidden')}
+  else if(which==='register'){let b=$('createBox');if(b)b.scrollIntoView({behavior:'smooth',block:'start'});let i=$('r_name');if(i)setTimeout(()=>i.focus(),350)}
+  else if(which==='staff'){let p=$('staffPanel');if(p)p.scrollIntoView({behavior:'smooth',block:'center'});let i=$('s_sid');if(i)setTimeout(()=>i.focus(),350)}
+  else{$('authForgot').classList.add('hidden');$('authDoctor').classList.remove('hidden')}
   err('authErr','');
 }
 function doctorPasswordError(pw){pw=pw||'';let counts=[[(pw.match(/[A-Z]/g)||[]).length,'capital letter'],[(pw.match(/[a-z]/g)||[]).length,'small letter'],[(pw.match(/[0-9]/g)||[]).length,'number'],[(pw.match(/[^A-Za-z0-9]/g)||[]).length,'special character']];let missing=[];counts.forEach(c=>{if(c[0]<2){let need=2-c[0];missing.push(need+' '+(c[0]?'more ':'')+c[1]+(need>1?'s':''))}});if(!missing.length)return null;return 'Password is not strong enough. Add '+missing.slice(0,-1).join(', ')+(missing.length>1?' and ':'')+missing[missing.length-1]+'.'}
