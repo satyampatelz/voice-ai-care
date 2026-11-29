@@ -488,9 +488,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"ok":False,"message":"Real SMS failed. "+detail})
             if path == "/api/staff":
                 if sess["role"]!="Doctor": return self.send_json({"error":"Doctor only"},403)
+                role = (body.get("role") or "").strip()
+                if not role: return self.send_json({"error":"Role is required — choose a role or type one"},400)
+                if len(role) > 40: return self.send_json({"error":"Role is too long (max 40 characters)"},400)
                 conn.execute("INSERT INTO staff(hospital_pk,name,mobile,role,login_on) VALUES(?,?,?,?,1)",
-                    (hid,body.get("name") or "",body.get("mobile") or "",body.get("role") or "Nurse"))
-                log_activity(conn,hid,who,f"Added staff {body.get('name')} ({body.get('role')})"); conn.commit()
+                    (hid,(body.get("name") or "").strip(),(body.get("mobile") or "").strip(),role))
+                log_activity(conn,hid,who,f"Added staff {(body.get('name') or '').strip()} ({role})"); conn.commit()
                 return self.send_json({"ok":True})
             m = re.match(r"/api/staff/(\d+)/toggle$", path)
             if m:
@@ -980,7 +983,8 @@ details summary{color:#C084FC}
     <div class="glass card"><h3>Add Staff</h3>
       <div class="fgrid"><div><label>Name</label><input id="st_name"></div>
       <div><label>Mobile</label><input id="st_mobile"></div>
-      <div><label>Role</label><select id="st_role"><option>Nurse</option><option>Doctor</option></select></div></div>
+      <div><label>Role</label><select id="st_role" onchange="staffRoleChanged()"><option>Doctor</option><option>Nurse</option><option>Receptionist</option><option>Pharmacist</option><option>Lab Technician</option><option>Compounder</option><option>Ward Boy</option><option>Manager</option><option>Other</option></select></div>
+      <div id="st_role_custom_wrap" class="hidden"><label>Type role</label><input id="st_role_custom" placeholder="e.g. X-Ray Technician" maxlength="40"></div></div>
       <button class="btn" onclick="addStaff()">Add Staff</button></div>
     <div id="staffList" class="grid g3" style="margin-top:16px"></div>
   </section>
@@ -1362,7 +1366,8 @@ async function loadStaff(){
   let d=await api('/api/staff');
   $('staffList').innerHTML=d.staff.length?d.staff.map(s=>'<div class="glass pcard"><div class="rowflex"><div class="avatar">'+initials(s.name)+'</div><div><b>'+esc(s.name)+'</b><br><span class="badge">'+esc(s.role)+'</span> <span class="badge '+(s.login_on?'green':'red')+'">Login '+(s.login_on?'ON':'OFF')+'</span></div></div><p class="muted small">Mobile: '+esc(s.mobile)+'</p><button class="btn small '+(s.login_on?'red':'green')+'" onclick="toggleStaff('+s.id+')">'+(s.login_on?'Turn Login OFF':'Turn Login ON')+'</button></div>').join(''):'<div class="empty"><b>No staff yet</b>Add your first staff member above — they login with mobile + OTP.</div>';
 }
-async function addStaff(){await api('/api/staff','POST',{name:$('st_name').value,mobile:$('st_mobile').value,role:$('st_role').value});loadStaff()}
+function staffRoleChanged(){$('st_role_custom_wrap').classList.toggle('hidden',$('st_role').value!=='Other');if($('st_role').value==='Other')$('st_role_custom').focus()}
+async function addStaff(){let role=$('st_role').value==='Other'?$('st_role_custom').value.trim():$('st_role').value;if(!role){alert('Please type the role');return}try{await api('/api/staff','POST',{name:$('st_name').value.trim(),mobile:$('st_mobile').value.trim(),role:role});$('st_name').value='';$('st_mobile').value='';$('st_role_custom').value='';$('st_role').value='Doctor';staffRoleChanged();loadStaff()}catch(e){alert(e.message)}}
 async function toggleStaff(id){await api('/api/staff/'+id+'/toggle','POST',{});loadStaff()}
 async function loadAct(){let d=await api('/api/activity');$('actList').innerHTML=d.activity.length?d.activity.map(a=>'<div class="titem"><b>'+esc(a.who)+'</b> — '+esc(a.what)+'<br><small class="muted">'+esc(a.created_at)+'</small></div>').join(''):'No activity yet.'}
 async function loadSettings(){

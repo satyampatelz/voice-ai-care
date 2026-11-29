@@ -30,7 +30,7 @@ This app starts **completely clean**: no demo hospital, no sample patients. You 
 1. Start the app (steps below) and open it in your browser.
 2. First time, it opens on **Create your hospital account**. Fill: Hospital/Clinic Name, Address, your own Unique Hospital ID (small letters, e.g. `myclinic`), Mobile, Email, and a password (min 10: 3 Capital, 3 small, 2 digits, 2 special).
 3. Login as Doctor with your Hospital ID + password. The dashboard starts empty — use **Add New Patient** to add your first real patient.
-4. Add staff from the **Staff** page (name, mobile, role). Staff login = mobile + OTP: press **Send OTP** on the Staff Login tab. Until real SMS is connected (Settings → Twilio keys), the OTP is shown on screen ("Your OTP is XXXX — shown here because SMS is not connected yet"). A fresh random OTP is generated every time.
+4. Add staff from the **Staff** page (name, mobile, role). Role dropdown has Doctor, Nurse, Receptionist, Pharmacist, Lab Technician, Compounder, Ward Boy, Manager — or choose **Other** and type any custom role (e.g. "X-Ray Technician"). Staff login = mobile + OTP: press **Send OTP** on the Staff Login tab. Until real SMS is connected (Settings → Twilio keys), the OTP is shown on screen ("Your OTP is XXXX — shown here because SMS is not connected yet"). A fresh random OTP is generated every time. Doctor login is only Hospital ID + password (no OTP); **Forgot Password** tab resets the doctor password with an OTP.
 5. Forgot password works the same way: Send OTP → OTP is shown on screen until SMS is connected → set a new password.
 
 **Reset everything:** stop the app, delete `voicecare.db`, start again — back to a clean first run.
