@@ -1,4 +1,4 @@
-# Voice AI Care — Laptop v2
+# Voice AI Care
 
 Patient care messages **and voice calls** for small hospitals and clinics. Staff add a patient, and the system sends medicine reminders, follow-up messages, report-ready messages and extra-test messages — plus Hindi voice calls that ask fixed questions. The nurse only sees a red alert when something is wrong — a helper, not a burden.
 
@@ -8,7 +8,7 @@ Patient care messages **and voice calls** for small hospitals and clinics. Staff
 - **Whitespace first** — big spacious pages, generous padding, short text blocks, left-aligned content.
 - **Editorial typography** — big light headlines, small uppercase eyebrow labels above every section, serif (Georgia) patient names, large light numerals (01–06) on dashboard stat cards.
 - **Motion** — slow fade-rise page transitions, rotating taglines on the login hero, thin marquee band on the dashboard, subtle floating gradient blobs. No bouncing.
-- **Login** — split screen: silk gradient panel with headline + rotating taglines on the left, clean underline-style form on the right. One-tap demo fill buttons stay clearly visible.
+- **Login** — split screen: silk gradient panel with headline + rotating taglines on the left, clean underline-style form on the right. On first run (no account yet) it opens straight on **Create your hospital account**.
 - Buttons are violet→teal gradient pills with an arrow; purple is used only for active/hover states, teal for health/success, red only for alerts. Touch targets stay big (44px+) for nurse use.
 
 All features, logins, APIs and data are unchanged — this is a visual restyle only. Old `voicecare.db` keeps working.
@@ -23,14 +23,17 @@ All features, logins, APIs and data are unchanged — this is a visual restyle o
 - **Settings page** — SMS + calling provider keys, Test SMS, calling Test Connection.
 - Old v1 data (`voicecare.db`) keeps working — new tables are added automatically.
 
-## Demo login
+## First run — create your own account (no demo data)
 
-| Who | Login | Password / OTP |
-|---|---|---|
-| Doctor | Hospital ID `sevaaspatal` | `Seva@1234` |
-| Staff (Nurse Sunita) | Mobile `9812345678` | OTP `1234` |
+This app starts **completely clean**: no demo hospital, no sample patients. You create everything yourself.
 
-The login screen also has a one-tap fill button for the demo login. Four sample patients are ready on first run.
+1. Start the app (steps below) and open it in your browser.
+2. First time, it opens on **Create your hospital account**. Fill: Hospital/Clinic Name, Address, your own Unique Hospital ID (small letters, e.g. `myclinic`), Mobile, Email, and a password (min 10: 3 Capital, 3 small, 2 digits, 2 special).
+3. Login as Doctor with your Hospital ID + password. The dashboard starts empty — use **Add New Patient** to add your first real patient.
+4. Add staff from the **Staff** page (name, mobile, role). Staff login = mobile + OTP: press **Send OTP** on the Staff Login tab. Until real SMS is connected (Settings → Twilio keys), the OTP is shown on screen ("Your OTP is XXXX — shown here because SMS is not connected yet"). A fresh random OTP is generated every time.
+5. Forgot password works the same way: Send OTP → OTP is shown on screen until SMS is connected → set a new password.
+
+**Reset everything:** stop the app, delete `voicecare.db`, start again — back to a clean first run.
 
 ## Run on your laptop (Windows)
 
@@ -40,9 +43,19 @@ The login screen also has a one-tap fill button for the demo login. Four sample 
 4. Double-click **setup.bat** once. It only checks that Python is installed — no installs happen.
 5. Double-click **run.bat**. Keep that black window open.
 6. Your browser opens **http://127.0.0.1:8765** automatically. If it does not, open that address yourself.
-7. Login with the demo Doctor ID above and test everything.
+7. First time: create your hospital account (see above), then login and add your staff and patients.
 
 **To stop:** close the run.bat window, or press `Ctrl+C` in it.
+
+## Website + App (install on phone)
+
+The same app works as a **website** on your laptop and can be **installed as an app** on your phone (PWA):
+
+1. Keep the laptop app running (`run.bat`). The black window prints two addresses: `http://127.0.0.1:8765` (laptop) and `http://<laptop-IP>:8765` (phone).
+2. Connect your phone to the **same Wi-Fi** as the laptop and open the phone address in Chrome.
+3. Tap **Install App** in the app sidebar when it appears — or use Chrome menu → **Add to Home Screen**. The app then opens full-screen with its own icon, like a normal app.
+
+Honest note: Chrome's automatic install prompt needs a secure address (HTTPS or localhost). On a plain Wi-Fi `http://` address the **Add to Home Screen** shortcut still works and opens the app full-screen; for a full one-tap install prompt later, the app can be put behind HTTPS.
 
 ## Requirements
 
@@ -85,13 +98,13 @@ The **final AI voice picked by you** (female, Hindi, slow and clear) is saved in
 
 ## Your data
 
-All data is saved in one file next to `app.py`: **`voicecare.db`** (created automatically on first run). Delete that file to start fresh with the sample patients again. Provider keys are saved in the same file — keep it private.
+All data is saved in one file next to `app.py`: **`voicecare.db`** (created automatically on first run). Delete that file to start completely fresh (first-run account creation again). Provider keys are saved in the same file — keep it private.
 
 ## What to test
 
-1. Doctor login → Dashboard (stats, 7-day chart, Today's List).
+1. First run → Create your hospital account → Doctor login → empty Dashboard with friendly empty states.
 2. Patients → click a patient in the left list → details open on the right → check tabs (Overview, Medicine, Messages, Calls, Reports, Edit) and the action buttons.
-3. Add New Patient → **Use Sample Slip** (auto-fill, editable) → Save. Patient ID is automatic (Ramesh, 45, Male → `RAM45M`).
+3. Add New Patient → fill the sections (slip photo preview is available; fill details manually for now) → Save. Patient ID is automatic (Ramesh, 45, Male → `RAM45M`).
 4. Messages → compose and send. Only one automatic message goes per patient; more need a button.
 5. **Calls → Call Patient** → hear the Hindi AI voice → answer by mic (Chrome) or type **"Bukhar hai"** → End Call & Save → red alert appears.
 6. Alerts → Mark Resolved. Staff → turn a staff login OFF, then try that staff login — blocked with a clear message.

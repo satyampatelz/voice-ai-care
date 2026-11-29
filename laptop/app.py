@@ -17,7 +17,7 @@ from datetime import datetime, date, timedelta
 BASE = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.path.join(BASE, "voicecare.db")
 PORT = 8765
-HOST = "127.0.0.1"
+HOST = "0.0.0.0"  # reachable from phone on same Wi-Fi too
 
 def now_iso():
     return datetime.now().isoformat(timespec="seconds")
@@ -65,6 +65,9 @@ def init_db():
       created_by TEXT, created_at TEXT);
     CREATE TABLE IF NOT EXISTS settings(
       hospital_pk INTEGER, key TEXT, value TEXT, PRIMARY KEY(hospital_pk, key));
+    CREATE TABLE IF NOT EXISTS otps(
+      id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT, identifier TEXT,
+      otp TEXT, used INTEGER DEFAULT 0, created_at TEXT);
     CREATE TABLE IF NOT EXISTS reports(
       id INTEGER PRIMARY KEY AUTOINCREMENT, hospital_pk INTEGER, patient_pk INTEGER,
       patient_id TEXT, name TEXT, created_by TEXT, created_at TEXT);
@@ -75,31 +78,7 @@ def init_db():
         try: c.execute(stmt)
         except Exception: pass
     conn.commit()
-    row = c.execute("SELECT id FROM hospitals WHERE hospital_id='sevaaspatal'").fetchone()
-    if not row:
-        c.execute("INSERT INTO hospitals(hospital_id,name,address,mobile,email,password) VALUES(?,?,?,?,?,?)",
-                  ("sevaaspatal","Seva Aspatal","Main Road, Aurangabad, Bihar","9812345670","seva@example.com","Seva@1234"))
-        hid = c.lastrowid
-        c.execute("INSERT INTO staff(hospital_pk,name,mobile,role,login_on) VALUES(?,?,?,?,1)", (hid,"Sunita","9812345678","Nurse"))
-        samples = [
-            ("Ramesh Kumar",45,"M","9876501234","Diabetes",["08:00","21:00"],"Hindi",7),
-            ("Sunita Devi",32,"F","9876501235","BP",["09:00"],"Bhojpuri",10),
-            ("Kamla Devi",55,"F","9876501236","Diabetes",["08:00","13:00","21:00"],"Magahi",5),
-            ("Om Prakash",5,"M","9876501237","Fever",["08:00","20:00"],"Hindi",3),
-        ]
-        for name,age,gender,mobile,disease,times,lang,days in samples:
-            pid = make_patient_id(conn, hid, name, age, gender)
-            fu = (datetime.now()+timedelta(days=days)).strftime("%Y-%m-%dT10:00")
-            c.execute("""INSERT INTO patients(hospital_pk,patient_id,name,age,gender,mobile,disease,medicine_times,
-              medicine_end,language,followup_days,followup_at,consent,created_by,created_at)
-              VALUES(?,?,?,?,?,?,?,?,?,?,?,?,1,'System',?)""",
-              (hid,pid,name,age,gender,mobile,disease,json.dumps(times),
-               (date.today()+timedelta(days=30)).isoformat(),lang,days,fu,now_iso()))
-            ppk = c.lastrowid
-            c.execute("""INSERT INTO messages(hospital_pk,patient_pk,patient_id,type,body,status,automatic,scheduled_at,created_by,created_at)
-              VALUES(?,?,?,?,?,'Scheduled',1,?,'System',?)""",
-              (hid,ppk,pid,"Medicine Reminder",f"Namaste {name.split()[0]} ji, Seva Aspatal se reminder: aaj ki dawai time par le lein.",now_iso(),now_iso()))
-        conn.commit()
+    conn.commit()
     conn.close()
 
 def make_patient_id(conn, hospital_pk, name, age, gender):
@@ -118,6 +97,24 @@ def make_patient_id(conn, hospital_pk, name, age, gender):
 def log_activity(conn, hospital_pk, who, what):
     conn.execute("INSERT INTO activity(hospital_pk,who,what,created_at) VALUES(?,?,?,?)",
                  (hospital_pk,who,what,now_iso()))
+
+
+def make_otp(conn, kind, identifier):
+    otp = f"{secrets.randbelow(10000):04d}"
+    conn.execute("INSERT INTO otps(kind,identifier,otp,used,created_at) VALUES(?,?,?,0,?)",
+                 (kind, identifier, otp, now_iso()))
+    conn.commit()
+    return otp
+
+def check_otp(conn, kind, identifier, otp):
+    row = conn.execute("SELECT * FROM otps WHERE kind=? AND identifier=? AND used=0 ORDER BY id DESC LIMIT 1",
+                       (kind, identifier)).fetchone()
+    if not row or (otp or "").strip() != row["otp"]:
+        return False
+    conn.execute("UPDATE otps SET used=1 WHERE id=?", (row["id"],)); conn.commit()
+    return True
+
+OTP_NOTE = "shown here because SMS is not connected yet"
 
 def password_ok(pw):
     if len(pw or "") < 10: return "Password must be at least 10 characters."
@@ -200,6 +197,21 @@ class Handler(BaseHTTPRequestHandler):
             data = HTML.encode()
             self.send_response(200); self.send_header("Content-Type","text/html; charset=utf-8")
             self.send_header("Content-Length",str(len(data))); self.end_headers(); self.wfile.write(data); return
+        if path == "/manifest.json":
+            data = MANIFEST.encode()
+            self.send_response(200); self.send_header("Content-Type","application/manifest+json")
+            self.send_header("Content-Length",str(len(data))); self.end_headers(); self.wfile.write(data); return
+        if path == "/sw.js":
+            data = SERVICE_WORKER.encode()
+            self.send_response(200); self.send_header("Content-Type","application/javascript")
+            self.send_header("Content-Length",str(len(data))); self.end_headers(); self.wfile.write(data); return
+        if path in ("/icon-192.png","/icon-512.png"):
+            fpath = os.path.join(os.path.dirname(os.path.abspath(__file__)), path[1:])
+            if not os.path.isfile(fpath):
+                return self.send_json({"error":"Not found"},404)
+            with open(fpath,"rb") as f: data = f.read()
+            self.send_response(200); self.send_header("Content-Type","image/png")
+            self.send_header("Content-Length",str(len(data))); self.end_headers(); self.wfile.write(data); return
         if path.startswith("/voice/"):
             fname = os.path.basename(path)
             if not fname.endswith(".mp3") or fname != path[len("/voice/"):]:
@@ -212,6 +224,9 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Length",str(len(data))); self.end_headers(); self.wfile.write(data); return
         conn = db()
         try:
+            if path == "/api/status":
+                has = conn.execute("SELECT COUNT(*) c FROM hospitals").fetchone()["c"] > 0
+                return self.send_json({"has_hospital": has})
             sess = self.session(conn)
             if path == "/api/me":
                 if not sess: return self.send_json({"error":"Not logged in"},401)
@@ -290,12 +305,19 @@ class Handler(BaseHTTPRequestHandler):
                 cookie = self.new_session(conn, h["id"], "Doctor ("+h["name"]+")", "Doctor")
                 log_activity(conn,h["id"],"Doctor","Doctor logged in"); conn.commit()
                 return self.send_json({"ok":True,"role":"Doctor"},cookie=cookie)
+            if path == "/api/login/staff/request":
+                mobile=(body.get("mobile") or "").strip()
+                s = conn.execute("SELECT * FROM staff WHERE mobile=?", (mobile,)).fetchone()
+                if not s: return self.send_json({"error":"This mobile number is not added as staff. Ask the doctor to add you."},401)
+                if not s["login_on"]: return self.send_json({"error":"Your login is OFF. Please contact the doctor."},403)
+                otp = make_otp(conn, "staff", mobile)
+                return self.send_json({"ok":True,"otp_shown":otp,"message":f"Your OTP is {otp} ({OTP_NOTE})"})
             if path == "/api/login/staff":
                 mobile=(body.get("mobile") or "").strip(); otp=(body.get("otp") or "").strip()
                 s = conn.execute("SELECT * FROM staff WHERE mobile=?", (mobile,)).fetchone()
                 if not s: return self.send_json({"error":"This mobile number is not added as staff. Ask the doctor to add you."},401)
                 if not s["login_on"]: return self.send_json({"error":"Your login is OFF. Please contact the doctor."},403)
-                if otp != "1234": return self.send_json({"error":"Wrong OTP. Demo OTP is 1234."},401)
+                if not check_otp(conn, "staff", mobile, otp): return self.send_json({"error":"Wrong OTP. Please request a new OTP and try again."},401)
                 cookie = self.new_session(conn, s["hospital_pk"], s["name"], s["role"])
                 log_activity(conn,s["hospital_pk"],s["name"],f"Staff logged in ({s['role']})"); conn.commit()
                 return self.send_json({"ok":True,"role":s["role"]},cookie=cookie)
@@ -314,10 +336,11 @@ class Handler(BaseHTTPRequestHandler):
                 ident=(body.get("identifier") or "").strip().lower()
                 h = conn.execute("SELECT * FROM hospitals WHERE lower(mobile)=? OR lower(email)=? OR hospital_id=?", (ident,ident,ident)).fetchone()
                 if not h: return self.send_json({"error":"No hospital found with that mobile/email/ID."},404)
-                return self.send_json({"ok":True,"demo_otp":"1234","message":"Demo OTP sent: 1234"})
+                otp = make_otp(conn, "forgot", ident)
+                return self.send_json({"ok":True,"otp_shown":otp,"message":f"Your OTP is {otp} ({OTP_NOTE})"})
             if path == "/api/forgot/reset":
                 ident=(body.get("identifier") or "").strip().lower()
-                if (body.get("otp") or "").strip() != "1234": return self.send_json({"error":"Wrong OTP. Demo OTP is 1234."},401)
+                if not check_otp(conn, "forgot", ident, body.get("otp") or ""): return self.send_json({"error":"Wrong OTP. Please request a new OTP and try again."},401)
                 err = password_ok(body.get("new_password") or "")
                 if err: return self.send_json({"error":err},400)
                 h = conn.execute("SELECT * FROM hospitals WHERE lower(mobile)=? OR lower(email)=? OR hospital_id=?", (ident,ident,ident)).fetchone()
@@ -352,7 +375,7 @@ class Handler(BaseHTTPRequestHandler):
                                  (hid,ppk,pid,body.get("report_name"),who,now_iso()))
                 conn.execute("""INSERT INTO messages(hospital_pk,patient_pk,patient_id,type,body,status,automatic,scheduled_at,created_by,created_at)
                   VALUES(?,?,?,?,?,'Scheduled',1,?,'System',?)""",
-                  (hid,ppk,pid,"Medicine Reminder",f"Namaste {name.split()[0]} ji, {body.get('disease','')} ki dawai time par le lein. - Seva Aspatal",now_iso(),now_iso()))
+                  (hid,ppk,pid,"Medicine Reminder",f"Namaste {name.split()[0]} ji, {body.get('disease','')} ki dawai time par le lein. - {(conn.execute('SELECT name FROM hospitals WHERE id=?',(hid,)).fetchone() or {'name':'Your Hospital'})['name']}",now_iso(),now_iso()))
                 log_activity(conn,hid,who,f"Added patient {name} ({pid})"); conn.commit()
                 return self.send_json({"ok":True,"patient_id":pid,"id":ppk})
             m = re.match(r"/api/patients/(\d+)/(stop|report)$", path)
@@ -500,9 +523,41 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json({"ok":True})
         finally: conn.close()
 
+MANIFEST = json.dumps({
+  "name": "Voice AI Care",
+  "short_name": "Voice AI Care",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#060607",
+  "theme_color": "#060607",
+  "icons": [
+    {"src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+    {"src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"}
+  ]
+})
+
+SERVICE_WORKER = """
+const CACHE = 'voice-ai-care-v1';
+const SHELL = ['/', '/manifest.json', '/icon-192.png', '/icon-512.png'];
+self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL))); self.skipWaiting(); });
+self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k))))); self.clients.claim(); });
+self.addEventListener('fetch', e => {
+  const url = new URL(e.request.url);
+  if (e.request.method !== 'GET' || url.pathname.startsWith('/api/') || url.pathname.startsWith('/voice/')) return;
+  e.respondWith(caches.match(e.request).then(hit => hit || fetch(e.request).then(res => {
+    const copy = res.clone(); caches.open(CACHE).then(c => c.put(e.request, copy)); return res;
+  }).catch(() => caches.match('/'))));
+});
+"""
+
 HTML = r"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Voice AI Care — Laptop v2 · Design v2</title>
+<meta name="theme-color" content="#060607">
+<link rel="manifest" href="/manifest.json">
+<link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png">
+<link rel="apple-touch-icon" href="/icon-192.png">
+<title>Voice AI Care</title>
 <style>
 *{box-sizing:border-box}
 :root{
@@ -728,26 +783,24 @@ details summary{color:#C084FC}
   </div>
   <div class="authside">
    <div class="authcard">
-    <span class="eyebrow">Welcome back</span>
-    <h2>Login to your hospital</h2>
-    <p class="sub">Doctor and staff have separate logins. Staff never needs the doctor password.</p>
+    <span class="eyebrow" id="authEyebrow">Welcome back</span>
+    <h2 id="authTitle">Login to your hospital</h2>
+    <p class="sub" id="authSub">Doctor and staff have separate logins. Staff never needs the doctor password.</p>
   <div class="tabs"><div class="tab on" id="tabDoctor" onclick="showAuth('doctor')">Doctor Login</div>
   <div class="tab" id="tabStaff" onclick="showAuth('staff')">Staff Login</div>
   <div class="tab" id="tabRegister" onclick="showAuth('register')">Create Account</div>
   <div class="tab" id="tabForgot" onclick="showAuth('forgot')">Forgot Password</div></div>
   <div class="err" id="authErr"></div><div class="ok" id="authOk"></div>
   <div id="authDoctor">
-    <div class="note">Demo Doctor: Hospital ID <b>sevaaspatal</b> · Password <b>Seva@1234</b><br>
-    <button class="btn small green" onclick="fillDoctor()">One-tap fill demo login</button></div>
-    <label>Hospital ID (small letters)</label><input id="d_hid" placeholder="sevaaspatal">
+    <label>Hospital ID (small letters)</label><input id="d_hid" placeholder="yourhospital">
     <label>Password</label><input id="d_pw" type="password">
     <button class="btn" onclick="doctorLogin()">Login as Doctor</button>
   </div>
   <div id="authStaff" class="hidden">
-    <div class="note">Demo Nurse: Sunita · Mobile <b>9812345678</b> · OTP <b>1234</b><br>
-    <button class="btn small green" onclick="fillStaff()">One-tap fill demo staff</button></div>
-    <label>Mobile Number</label><input id="s_mobile" placeholder="9812345678">
-    <label>OTP (demo OTP is 1234)</label><input id="s_otp" placeholder="1234">
+    <label>Mobile Number</label><input id="s_mobile" placeholder="10-digit mobile number">
+    <button class="btn alt" onclick="sendStaffOtp()">Send OTP</button>
+    <div class="ok" id="staffOtpMsg"></div>
+    <label>OTP</label><input id="s_otp" placeholder="4-digit OTP">
     <button class="btn" onclick="staffLogin()">Login as Staff</button>
   </div>
   <div id="authRegister" class="hidden">
@@ -761,8 +814,9 @@ details summary{color:#C084FC}
   </div>
   <div id="authForgot" class="hidden">
     <label>Mobile / Email / Hospital ID</label><input id="f_id">
-    <button class="btn alt" onclick="forgotReq()">Send Demo OTP</button>
-    <label>OTP (demo OTP is 1234)</label><input id="f_otp">
+    <button class="btn alt" onclick="forgotReq()">Send OTP</button>
+    <div class="ok" id="forgotOtpMsg"></div>
+    <label>OTP</label><input id="f_otp" placeholder="4-digit OTP">
     <label>New Password (min 10: 3 Capital, 3 small, 2 digits, 2 special)</label><input id="f_pw" type="password">
     <button class="btn" onclick="forgotReset()">Set New Password</button>
   </div>
@@ -775,10 +829,12 @@ details summary{color:#C084FC}
 <div id="appView" class="shell hidden">
  <aside class="side">
   <div class="brand"><div class="logo-badge"><svg width="26" height="26" viewBox="0 0 24 24" fill="none"><path d="M12 21s-7.5-4.9-9.7-9.2C.7 8.6 2.6 5 6.1 5c2 0 3.4 1.1 4.2 2.4l1.7 2.6 1.7-2.6C14.5 6.1 15.9 5 17.9 5c3.5 0 5.4 3.6 3.8 6.8C19.5 16.1 12 21 12 21z" fill="#fff"/><path d="M4 12h4l2-4 3 7 2-3h5" stroke="#0f766e" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
-  <div><h2>Voice AI Care</h2><small>Laptop v2</small></div></div>
+  <div><h2>Voice AI Care</h2><small>Care, on time</small></div></div>
   <div id="sideNav"></div>
   <div class="spacer"></div>
   <div class="who" id="sideWho"></div>
+  <button class="navbtn hidden" id="installBtn" onclick="installApp()"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v12m0 0 4-4m-4 4-4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>Install App</button>
+  <div class="small muted" id="installHint" style="padding:4px 10px">Install as app: browser menu → Add to Home Screen</div>
   <button class="navbtn" onclick="logout()"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></svg>Logout</button>
  </aside>
 
@@ -834,10 +890,10 @@ details summary{color:#C084FC}
     <div class="pagehead"><div><span class="eyebrow">New Patient</span><h2>Add New Patient</h2><p>Fill section by section. Patient ID is made automatically.</p></div>
     <button class="btn alt" onclick="showPage('patients')">Back to Patients</button></div>
     <div class="glass card">
-      <div class="section-title">Slip Photo (demo auto-fill)</div>
+      <div class="section-title">Slip Photo</div>
       <label>Slip / Prescription Photo (preview only)</label>
       <input type="file" accept="image/*" onchange="previewSlip(event)"><img id="slipImg" class="preview hidden">
-      <button class="btn small alt" onclick="sampleSlip()">Use Sample Slip (auto-fill demo)</button>
+      <p class="muted small">Photo preview only — fill the details manually for now.</p>
       <div class="section-title">Personal Details</div>
       <div class="fgrid">
         <div><label>Name *</label><input id="p_name"></div>
@@ -862,7 +918,7 @@ details summary{color:#C084FC}
         <div><label>Follow-up Date &amp; Time (editable)</label><input id="p_fu" type="datetime-local"></div>
       </div>
       <div class="section-title">Report &amp; Consent</div>
-      <label>Report File Name (demo, name only)</label><input id="p_report" placeholder="blood-test.pdf">
+      <label>Report File Name (name only)</label><input id="p_report" placeholder="blood-test.pdf">
       <label><input type="checkbox" id="p_consent" style="width:auto"> Patient agreed to receive AI messages</label><br>
       <div class="err" id="pErr"></div>
       <button class="btn" onclick="savePatient()">Save Patient</button>
@@ -999,11 +1055,11 @@ function showAuth(which){
     $('tab'+x[0].toUpperCase()+x.slice(1)).classList.toggle('on',x===which);});
   err('authErr','');
 }
-function fillDoctor(){$('d_hid').value='sevaaspatal';$('d_pw').value='Seva@1234'}
-function fillStaff(){$('s_mobile').value='9812345678';$('s_otp').value='1234'}
+async function sendStaffOtp(){try{err('authErr','');let r=await api('/api/login/staff/request','POST',{mobile:$('s_mobile').value.trim()});okbox('staffOtpMsg',r.message||('Your OTP is '+r.otp_shown))}catch(e){err('authErr',e.message)}}
+async function firstRunCheck(){try{let r=await (await fetch('/api/status')).json();if(!r.has_hospital){showAuth('register');$('authEyebrow').textContent='First setup';$('authTitle').textContent='Create your hospital account';$('authSub').textContent='No account yet — create your hospital account to start. You will add your own staff and patients after login.'}}catch(e){}}
 async function doctorLogin(){try{await api('/api/login/doctor','POST',{hospital_id:$('d_hid').value,password:$('d_pw').value});enterApp()}catch(e){err('authErr',e.message)}}
 async function staffLogin(){try{await api('/api/login/staff','POST',{mobile:$('s_mobile').value,otp:$('s_otp').value});enterApp()}catch(e){err('authErr',e.message)}}
-async function register(){try{await api('/api/register','POST',{name:$('r_name').value,address:$('r_address').value,hospital_id:$('r_hid').value,mobile:$('r_mobile').value,email:$('r_email').value,password:$('r_pw').value});okbox('authOk','Account created. Now login as Doctor.');showAuth('doctor')}catch(e){err('authErr',e.message)}}
+async function register(){try{await api('/api/register','POST',{name:$('r_name').value,address:$('r_address').value,hospital_id:$('r_hid').value,mobile:$('r_mobile').value,email:$('r_email').value,password:$('r_pw').value});$('authEyebrow').textContent='Welcome back';$('authTitle').textContent='Login to your hospital';$('authSub').textContent='Doctor and staff have separate logins. Staff never needs the doctor password.';okbox('authOk','Account created. Now login as Doctor.');showAuth('doctor')}catch(e){err('authErr',e.message)}}
 async function forgotReq(){try{let d=await api('/api/forgot/request','POST',{identifier:$('f_id').value});okbox('authOk',d.message)}catch(e){err('authErr',e.message)}}
 async function forgotReset(){try{await api('/api/forgot/reset','POST',{identifier:$('f_id').value,otp:$('f_otp').value,new_password:$('f_pw').value});okbox('authOk','Password changed. Login now.');showAuth('doctor')}catch(e){err('authErr',e.message)}}
 async function logout(){try{await api('/api/logout','POST',{})}catch(e){} location.reload()}
@@ -1084,7 +1140,6 @@ function fillPatientSelects(){
 function addTime(v){let box=$('timesBox');if(!box||box.children.length>=3)return;let w=document.createElement('div');let i=document.createElement('input');i.type='time';i.className='mtime';if(v)i.value=v;w.appendChild(i);box.appendChild(w)}
 function autoFu(){let el=$('p_days');if(!el)return;let days=parseInt(el.value||7);let d=new Date();d.setDate(d.getDate()+days);d.setHours(10,0,0,0);$('p_fu').value=d.toISOString().slice(0,16)}
 function previewSlip(e){let f=e.target.files[0];if(!f)return;let img=$('slipImg');img.src=URL.createObjectURL(f);img.classList.remove('hidden')}
-function sampleSlip(){$('p_name').value='Kamla Devi';$('p_age').value=55;$('p_gender').value='F';$('p_mobile').value='9876501236';$('p_disease').value='Diabetes';$('timesBox').innerHTML='';['08:00','13:00','21:00'].forEach(addTime);$('p_lang').value='Magahi';$('p_days').value=5;autoFu();$('p_consent').checked=true;alert('Sample slip filled (demo OCR). Check and edit any field, then Save.')}
 async function savePatient(){err('pErr','');try{
   let times=[...document.querySelectorAll('#timesBox .mtime')].map(x=>x.value).filter(Boolean);
   let d=await api('/api/patients','POST',{name:$('p_name').value,age:parseInt($('p_age').value||0),gender:$('p_gender').value,mobile:$('p_mobile').value,disease:$('p_disease').value,medicine_times:times,medicine_end:$('p_medend').value,language:$('p_lang').value,followup_days:parseInt($('p_days').value||7),followup_at:$('p_fu').value,weight:$('p_weight').value,height:$('p_height').value,address:$('p_address').value,report_name:$('p_report').value,consent:$('p_consent').checked});
@@ -1147,7 +1202,7 @@ async function saveEdit(id){
 }
 async function sendMsg(id,type){try{let d=await api('/api/messages/send','POST',{patient_pk:id,type});alert(type+' — '+d.status+'. '+d.detail);if(CURPAT&&CURPAT.patient.id===id)openPatient(id);loadDash()}catch(e){alert(e.message)}}
 async function customMsg(id){let t=prompt('Custom message text:');if(!t)return;try{let d=await api('/api/messages/send','POST',{patient_pk:id,type:'Custom',body:t});alert('Custom message — '+d.status)}catch(e){alert(e.message)}}
-async function addReport(id){let n=($('repName')?$('repName').value:'')||prompt('Report file name (demo):','blood-test.pdf');if(!n)return;await api('/api/patients/'+id+'/report','POST',{report_name:n});alert('Report added. Report Ready message scheduled.');openPatient(id)}
+async function addReport(id){let n=($('repName')?$('repName').value:'')||prompt('Report file name:','blood-test.pdf');if(!n)return;await api('/api/patients/'+id+'/report','POST',{report_name:n});alert('Report added. Report Ready message scheduled.');openPatient(id)}
 async function stopAll(id){if(!confirm('Stop all messages for this patient?'))return;await api('/api/patients/'+id+'/stop','POST',{});loadPatients();if(CURPAT&&CURPAT.patient.id===id)openPatient(id)}
 async function simulateReply(id){let t=$('replyBox').value;if(!t)return;let d=await api('/api/reply/simulate','POST',{patient_pk:id,text:t});alert(d.alert?'RED ALERT created! Check Alerts.':'Reply saved quietly (no alert).');openPatient(id);loadDash()}
 /* ---------- Messages page ---------- */
@@ -1330,7 +1385,11 @@ async function testCall(){
 }
 const TAGLINES=['Medicine reminders, without the phone tag.','Follow-ups that never slip.','Reports, announced the moment they are ready.','A calm voice call, in their own language.'];
 let _ti=0;setInterval(()=>{let el=$('tagline');if(!el||$('authView').classList.contains('hidden'))return;el.classList.add('out');setTimeout(()=>{_ti=(_ti+1)%TAGLINES.length;el.textContent=TAGLINES[_ti];el.classList.remove('out')},560)},4200);
-(async()=>{try{await api('/api/me');enterApp()}catch(e){}})();
+let _deferredInstall=null;
+window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();_deferredInstall=e;let b=$('installBtn');if(b)b.classList.remove('hidden');let h=$('installHint');if(h)h.classList.add('hidden')});
+async function installApp(){if(!_deferredInstall){alert('Install as app: browser menu → Add to Home Screen');return}_deferredInstall.prompt();try{await _deferredInstall.userChoice}catch(e){}_deferredInstall=null;let b=$('installBtn');if(b)b.classList.add('hidden')}
+if('serviceWorker' in navigator){window.addEventListener('load',()=>{navigator.serviceWorker.register('/sw.js').catch(()=>{})})}
+(async()=>{try{await api('/api/me');enterApp()}catch(e){firstRunCheck()}})();
 if(window.speechSynthesis){speechSynthesis.getVoices();speechSynthesis.onvoiceschanged=()=>speechSynthesis.getVoices();}
 </script></body></html>
 """
@@ -1339,7 +1398,14 @@ def main():
     init_db()
     server = ThreadingHTTPServer((HOST, PORT), Handler)
     url = f"http://{HOST}:{PORT}"
-    print(f"Voice AI Care v2 running at {url}")
+    print(f"Voice AI Care running at http://127.0.0.1:{PORT}", flush=True)
+    try:
+        import socket as _s
+        _sk = _s.socket(_s.AF_INET, _s.SOCK_DGRAM); _sk.connect(("8.8.8.8", 80))
+        _ip = _sk.getsockname()[0]; _sk.close()
+        print(f"On your phone (same Wi-Fi): http://{_ip}:{PORT}", flush=True)
+    except Exception:
+        pass
     print("Press Ctrl+C to stop.")
     def open_browser():
         try: webbrowser.open(url)
