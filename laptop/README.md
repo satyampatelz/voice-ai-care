@@ -50,11 +50,26 @@ The login screen also has a one-tap fill button for the demo login. Four sample 
 - No pip installs. No internet needed at runtime (except real SMS/calls when provider keys are added).
 - **For voice calls:** use **Google Chrome** and allow microphone permission. Speech (AI voice) works in most browsers; listening (mic answers) needs Chrome. Typing answers always works.
 
+## AI Voice Recordings — listen first
+
+The **final AI voice picked by you** (female, Hindi, slow and clear) is saved in the `voice/` folder as ready recordings:
+
+- `voice/ai_voice_sample.mp3` — Final Voice Sample (picked by you)
+- `voice/call_medicine.mp3` — Medicine Reminder Call
+- `voice/call_followup.mp3` — Follow-up Call
+- `voice/call_report.mp3` — Report Ready Call
+- `voice/call_test.mp3` — Extra Test Call
+- `voice/call_condition.mp3` — Condition Check Call
+
+**How to listen:** open the app → **Calls** page → **AI Voice — Listen** card → press play on any recording. This is exactly how the patient will hear the call (recordings use sample patient "Ramesh ji", Seva Aspatal; only fixed questions, no advice/diagnosis).
+
 ## Voice Call Test — how it works
 
 1. Go to **Calls** (or open any patient → **Call Patient**).
 2. Pick the patient and call type (Medicine Reminder, Follow-up, Report Ready, Extra Test, Condition Check).
-3. Press **Call Patient** — ringing screen opens, AI speaks in Hindi: *"Namaste … ji, hum … se bol rahe hain…"* then asks only the fixed questions for that call type.
+3. Press **Call Patient** — ringing screen opens. Two modes:
+   - **▶ Play Recording (Final Voice)** (default) — plays the real picked-voice recording for that call type.
+   - **Live Voice Test** — the browser's own voice speaks the questions live, one by one.
 4. Patient answers: press **Listen (Mic)** and speak, or type the answer and press **Send Answer**.
 5. Press **End Call & Save** — transcript, duration and one-line summary are saved in the Call Log. Serious words → red alert on Dashboard/Alerts.
 

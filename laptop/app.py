@@ -200,6 +200,16 @@ class Handler(BaseHTTPRequestHandler):
             data = HTML.encode()
             self.send_response(200); self.send_header("Content-Type","text/html; charset=utf-8")
             self.send_header("Content-Length",str(len(data))); self.end_headers(); self.wfile.write(data); return
+        if path.startswith("/voice/"):
+            fname = os.path.basename(path)
+            if not fname.endswith(".mp3") or fname != path[len("/voice/"):]:
+                return self.send_json({"error":"Not found"},404)
+            fpath = os.path.join(os.path.dirname(os.path.abspath(__file__)), "voice", fname)
+            if not os.path.isfile(fpath):
+                return self.send_json({"error":"Not found"},404)
+            with open(fpath,"rb") as f: data = f.read()
+            self.send_response(200); self.send_header("Content-Type","audio/mpeg")
+            self.send_header("Content-Length",str(len(data))); self.end_headers(); self.wfile.write(data); return
         conn = db()
         try:
             sess = self.session(conn)
@@ -614,6 +624,13 @@ label{font-weight:600;font-size:11px;letter-spacing:.16em;text-transform:upperca
 .err{background:rgba(248,113,113,.09);color:#FCA5A5;border:1px solid rgba(248,113,113,.35);border-radius:12px;padding:13px 15px;margin:12px 0;display:none;font-size:14.5px}
 .ok{background:rgba(45,212,191,.08);color:#5EEAD4;border:1px solid rgba(45,212,191,.32);border-radius:12px;padding:13px 15px;margin:12px 0;display:none;font-size:14.5px}
 .note{background:var(--panel2);border:1px dashed #4B2A6B;border-radius:16px;padding:18px 20px;font-size:14.5px;line-height:1.6;color:#D6D6DE;margin:14px 0}
+.voicegrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px;margin-top:14px}
+.vitem{background:rgba(255,255,255,.03);border:1px solid var(--line);border-radius:16px;padding:16px}
+.vitem b{display:block;margin-bottom:10px;font-size:14px}
+.vitem audio{width:100%}
+.callmode{display:flex;gap:10px;margin:12px 0;flex-wrap:wrap}
+.callmode button{flex:1;min-width:150px}
+.callrec{width:100%;margin:8px 0}
 .alertbox{background:rgba(248,113,113,.06);border:1px solid rgba(248,113,113,.4);border-left:3px solid var(--red);border-radius:16px;padding:20px 22px;margin:14px 0}
 table{width:100%;border-collapse:collapse;font-size:14.5px}
 th{text-align:left;color:var(--faint);font-size:10.5px;text-transform:uppercase;letter-spacing:.16em;padding:12px 10px;border-bottom:1px solid var(--line2);font-weight:700}
@@ -830,6 +847,17 @@ details summary{color:#C084FC}
   <section id="page-calls" class="page hidden">
     <div class="pagehead"><div><span class="eyebrow">Voice Calls</span><h2>Voice Calls</h2><p>Browser voice-call test: the AI speaks in Hindi, the patient answers by mic or typing.</p></div></div>
     <div class="note"><b>Laptop Voice Call Test</b> — this call runs in your browser for testing. Real phone calls to patients need a calling provider (Twilio/Exotel) — add keys in Settings. Use <b>Chrome</b> and allow microphone for voice answers; typing always works.</div>
+    <div class="glass card"><h3>AI Voice — Listen</h3>
+      <p class="muted small">This is the final AI voice picked by you. Press play and listen — this is exactly how the patient will hear the call. Recordings use sample patient "Ramesh ji", Seva Aspatal.</p>
+      <div class="voicegrid">
+        <div class="vitem"><b>Final Voice Sample (picked by you)</b><audio controls preload="none" src="/voice/ai_voice_sample.mp3"></audio></div>
+        <div class="vitem"><b>Medicine Reminder Call</b><audio controls preload="none" src="/voice/call_medicine.mp3"></audio></div>
+        <div class="vitem"><b>Follow-up Call</b><audio controls preload="none" src="/voice/call_followup.mp3"></audio></div>
+        <div class="vitem"><b>Report Ready Call</b><audio controls preload="none" src="/voice/call_report.mp3"></audio></div>
+        <div class="vitem"><b>Extra Test Call</b><audio controls preload="none" src="/voice/call_test.mp3"></audio></div>
+        <div class="vitem"><b>Condition Check Call</b><audio controls preload="none" src="/voice/call_condition.mp3"></audio></div>
+      </div>
+    </div>
     <div class="glass card"><h3>Start a Call</h3>
       <div class="fgrid">
         <div><label>Patient</label><select id="c_patient"></select></div>
@@ -1128,21 +1156,47 @@ function startCallFor(id,type){
   let first=p.name.split(' ')[0];let hosp=ME.hospital.name;
   let qs=CALL_SCRIPTS[type]||CALL_SCRIPTS['Condition Check'];
   let lines=['Namaste '+first+' ji, hum '+hosp+' se bol rahe hain. Aapki tabiyat ke baare mein kuch sawal poochne ke liye call kiya hai.'].concat(qs);
-  CALL={patient:p,type:type,lines:lines,idx:0,transcript:[],start:Date.now(),rec:null};
+  CALL={patient:p,type:type,lines:lines,idx:0,transcript:[],start:Date.now(),rec:null,mode:'rec',recShown:false};
   $('callModalRoot').innerHTML='<div class="modal-bg"><div class="modal">'
   +'<div class="ringwrap"><div class="ring">'+initials(p.name)+'</div><h3 style="margin:14px 0 2px">'+esc(p.name)+'</h3><div class="muted">'+esc(p.mobile)+' · '+esc(p.patient_id)+'</div>'
   +'<div class="eq"><i></i><i style="animation-delay:.15s"></i><i style="animation-delay:.3s"></i><i style="animation-delay:.45s"></i><i style="animation-delay:.6s"></i></div>'
   +'<div id="callStatus" style="font-weight:800">Ringing…</div>'
   +'<div class="note" style="text-align:left;margin-top:12px"><b>Laptop Voice Call Test</b> — this call runs in your browser for testing. Real phone calls to patients need a calling provider (Twilio/Exotel) — add keys in Settings.</div></div>'
   +'<label>Call Type</label><select id="callTypeSel">'+Object.keys(CALL_SCRIPTS).map(t=>'<option'+(t===type?' selected':'')+'>'+t+'</option>').join('')+'</select>'
+  +'<div class="callmode"><button class="btn violet" id="modeRecBtn" onclick="setCallMode(\'rec\')">▶ Play Recording (Final Voice)</button><button class="btn alt" id="modeLiveBtn" onclick="setCallMode(\'live\')">Live Voice Test</button></div>'
+  +'<audio id="callRec" class="callrec" controls preload="auto" style="display:none"></audio>'
   +'<div id="callTranscript" style="margin:12px 0;min-height:90px"></div>'
   +'<label>Patient answer — speak (mic) or type here</label><input id="callReply" placeholder="Patient answer… e.g. Haan dawai le li / Bukhar hai">'
   +'<button class="btn alt" onclick="listenReply()">Listen (Mic)</button><button class="btn" onclick="submitReply()">Send Answer</button>'
   +'<button class="btn red" onclick="endCall()">End Call &amp; Save</button>'
   +'<p class="muted small">Chrome + microphone permission gives voice answers (Hindi). Typing always works. The AI asks only fixed questions — no advice, no diagnosis.</p>'
   +'</div></div>';
-  $('callTypeSel').onchange=()=>{CALL.type=$('callTypeSel').value;CALL.lines=['Namaste '+first+' ji, hum '+hosp+' se bol rahe hain. Aapki tabiyat ke baare mein kuch sawal poochne ke liye call kiya hai.'].concat(CALL_SCRIPTS[CALL.type]);CALL.idx=0;CALL.transcript=[];$('callTranscript').innerHTML='';askNext();};
-  setTimeout(askNext,1500);
+  $('callTypeSel').onchange=()=>{CALL.type=$('callTypeSel').value;CALL.lines=['Namaste '+first+' ji, hum '+hosp+' se bol rahe hain. Aapki tabiyat ke baare mein kuch sawal poochne ke liye call kiya hai.'].concat(CALL_SCRIPTS[CALL.type]);CALL.idx=0;CALL.transcript=[];CALL.recShown=false;$('callTranscript').innerHTML='';startCallFlow();};
+  setTimeout(startCallFlow,1500);
+}
+const CALL_REC={'Medicine Reminder':'/voice/call_medicine.mp3','Follow-up':'/voice/call_followup.mp3','Report Ready':'/voice/call_report.mp3','Extra Test':'/voice/call_test.mp3','Condition Check':'/voice/call_condition.mp3'};
+function setCallMode(m){
+  if(!CALL)return;CALL.mode=m;
+  let rb=$('modeRecBtn'),lb=$('modeLiveBtn');
+  if(rb)rb.className='btn '+(m==='rec'?'violet':'alt');if(lb)lb.className='btn '+(m==='live'?'violet':'alt');
+  try{speechSynthesis.cancel()}catch(e){}
+  let a=$('callRec');if(a&&m!=='rec'){a.pause()}
+  CALL.idx=0;CALL.transcript=[];CALL.recShown=false;let box=$('callTranscript');if(box)box.innerHTML='';
+  startCallFlow();
+}
+function startCallFlow(){if(!CALL)return;if(CALL.mode==='rec')playRecording();else askNext();}
+function playRecording(){
+  if(!CALL)return;
+  let a=$('callRec');let el=$('callStatus');
+  if(!CALL.recShown){
+    CALL.lines.forEach(q=>addBubble('AI',q));
+    let first=CALL.patient.name.split(' ')[0];
+    addBubble('AI','Dhanyavaad '+first+' ji. Apna khayal rakhein. Kuch dikkat ho toh hospital call karein.');
+    CALL.recShown=true;
+  }
+  if(a){a.style.display='block';a.src=CALL_REC[CALL.type]||CALL_REC['Condition Check'];a.play().catch(()=>{});
+    a.onended=()=>{if(el)el.textContent='Recording finished. Patient answer — mic or type, then End Call & Save.'};}
+  if(el)el.textContent='Playing final voice recording… listen, then give patient answer (mic or type).';
 }
 function addBubble(who,text){
   CALL.transcript.push({who:who,text:text});
@@ -1163,7 +1217,9 @@ function finishSpeak(){
 }
 function submitReply(){
   let t=$('callReply').value.trim();if(!t||!CALL)return;
-  $('callReply').value='';addBubble('Patient',t);CALL.idx++;askNext();
+  $('callReply').value='';addBubble('Patient',t);
+  if(CALL.mode==='rec'){let el=$('callStatus');if(el)el.textContent='Answer noted. Add more answers or press End Call & Save.';return}
+  CALL.idx++;askNext();
 }
 function listenReply(){
   let SR=window.SpeechRecognition||window.webkitSpeechRecognition;
@@ -1179,6 +1235,7 @@ function listenReply(){
 async function endCall(){
   if(!CALL)return;
   try{speechSynthesis.cancel()}catch(e){}
+  let ra=$('callRec');if(ra){try{ra.pause()}catch(e){}}
   if(CALL.rec){try{CALL.rec.stop()}catch(e){}}
   let dur=Math.round((Date.now()-CALL.start)/1000);
   let payload={patient_pk:CALL.patient.id,type:CALL.type,transcript:CALL.transcript,duration_sec:dur,channel:'Browser Test'};
