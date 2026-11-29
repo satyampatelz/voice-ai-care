@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 """
-Voice AI Care — Laptop Demo (standalone, no installs needed)
+Voice AI Care — Laptop v2 (standalone, no installs needed)
 Pure Python standard library only: http.server + sqlite3 + json.
 Run:  python app.py   ->  http://127.0.0.1:8765
-Demo only: messages are simulated, nothing is really sent.
+v2: premium structured UI, browser voice-call test (SpeechSynthesis +
+SpeechRecognition), real SMS via Twilio when keys are added in Settings.
+Without provider keys, messages/calls are clearly marked Simulated/Test.
 """
-import json, os, re, sqlite3, secrets, webbrowser, threading
+import json, os, re, sqlite3, secrets, webbrowser, threading, base64
+import urllib.request, urllib.parse, urllib.error
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from http.cookies import SimpleCookie
 from urllib.parse import urlparse, parse_qs
@@ -55,9 +58,23 @@ def init_db():
       what TEXT, created_at TEXT);
     CREATE TABLE IF NOT EXISTS sessions(
       token TEXT PRIMARY KEY, hospital_pk INTEGER, who TEXT, role TEXT, created_at TEXT);
+    CREATE TABLE IF NOT EXISTS calls(
+      id INTEGER PRIMARY KEY AUTOINCREMENT, hospital_pk INTEGER, patient_pk INTEGER,
+      patient_id TEXT, type TEXT, transcript TEXT, summary TEXT, outcome TEXT,
+      duration_sec INTEGER DEFAULT 0, channel TEXT DEFAULT 'Browser Test',
+      created_by TEXT, created_at TEXT);
+    CREATE TABLE IF NOT EXISTS settings(
+      hospital_pk INTEGER, key TEXT, value TEXT, PRIMARY KEY(hospital_pk, key));
+    CREATE TABLE IF NOT EXISTS reports(
+      id INTEGER PRIMARY KEY AUTOINCREMENT, hospital_pk INTEGER, patient_pk INTEGER,
+      patient_id TEXT, name TEXT, created_by TEXT, created_at TEXT);
     """)
+    # v2 column upgrades on old DBs (safe if already present)
+    for stmt in ("ALTER TABLE alerts ADD COLUMN resolved INTEGER DEFAULT 0",
+                 "ALTER TABLE alerts ADD COLUMN source TEXT DEFAULT 'Message'"):
+        try: c.execute(stmt)
+        except Exception: pass
     conn.commit()
-    # seed demo data on first run
     row = c.execute("SELECT id FROM hospitals WHERE hospital_id='sevaaspatal'").fetchone()
     if not row:
         c.execute("INSERT INTO hospitals(hospital_id,name,address,mobile,email,password) VALUES(?,?,?,?,?,?)",
@@ -113,6 +130,44 @@ def password_ok(pw):
 SERIOUS_WORDS = ["bukhar","fever","dard","pain","saans","breath","bleeding","khoon",
                  "ulti","vomit","chakkar","dizzy","behosh","unconscious","seene","chest","tez","severe"]
 
+def get_settings(conn, hid):
+    out = {}
+    for r in conn.execute("SELECT key,value FROM settings WHERE hospital_pk=?", (hid,)):
+        out[r["key"]] = r["value"]
+    return out
+
+def try_twilio_sms(settings, to_number, body):
+    """Attempt a real SMS via Twilio REST API. Returns (ok, detail). Never fakes success."""
+    sid = (settings.get("sms_sid") or "").strip()
+    token = (settings.get("sms_token") or "").strip()
+    frm = (settings.get("sms_from") or "").strip()
+    if not (sid and token and frm):
+        return (False, "Keys not added — message simulated")
+    to = (to_number or "").strip()
+    if to and not to.startswith("+"):
+        to = "+91" + re.sub(r"\D","",to)[-10:]
+    url = f"https://api.twilio.com/2010-04-01/Accounts/{urllib.parse.quote(sid)}/Messages.json"
+    data = urllib.parse.urlencode({"To": to, "From": frm, "Body": body}).encode()
+    req = urllib.request.Request(url, data=data, method="POST")
+    auth = base64.b64encode(f"{sid}:{token}".encode()).decode()
+    req.add_header("Authorization", "Basic " + auth)
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            payload = json.loads(resp.read().decode("utf-8"))
+            return (True, f"Twilio SID {payload.get('sid','')} status {payload.get('status','')}")
+    except urllib.error.HTTPError as e:
+        try: detail = e.read().decode("utf-8")[:300]
+        except Exception: detail = str(e)
+        return (False, f"Twilio error {e.code}: {detail}")
+    except Exception as e:
+        return (False, f"Network error: {e}")
+
+def patient_dict(r):
+    d = dict(r)
+    try: d["medicine_times"] = json.loads(d.get("medicine_times") or "[]")
+    except Exception: d["medicine_times"] = []
+    return d
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args): pass
     def send_json(self, obj, code=200, cookie=None):
@@ -159,28 +214,52 @@ class Handler(BaseHTTPRequestHandler):
                 today = date.today().isoformat()
                 msgs_today = conn.execute("SELECT COUNT(*) c FROM messages WHERE hospital_pk=? AND substr(scheduled_at,1,10)=?", (hid,today)).fetchone()["c"]
                 fu_today = conn.execute("SELECT COUNT(*) c FROM patients WHERE hospital_pk=? AND substr(followup_at,1,10)=?", (hid,today)).fetchone()["c"]
+                calls_today = conn.execute("SELECT COUNT(*) c FROM calls WHERE hospital_pk=? AND substr(created_at,1,10)=?", (hid,today)).fetchone()["c"]
                 alerts = [dict(r) for r in conn.execute("SELECT * FROM alerts WHERE hospital_pk=? ORDER BY id DESC LIMIT 20",(hid,))]
+                active_alerts = conn.execute("SELECT COUNT(*) c FROM alerts WHERE hospital_pk=? AND COALESCE(resolved,0)=0", (hid,)).fetchone()["c"]
                 todays = [dict(r) for r in conn.execute("SELECT * FROM messages WHERE hospital_pk=? AND substr(scheduled_at,1,10)=? ORDER BY id DESC LIMIT 30",(hid,today))]
-                taken = conn.execute("SELECT COUNT(*) c FROM summaries WHERE hospital_pk=? AND substr(created_at,1,10)=?", (hid,today)).fetchone()["c"]
+                replies = conn.execute("SELECT COUNT(*) c FROM summaries WHERE hospital_pk=? AND substr(created_at,1,10)=?", (hid,today)).fetchone()["c"]
+                chart = []
+                for i in range(6,-1,-1):
+                    d = (date.today()-timedelta(days=i)).isoformat()
+                    cnt = conn.execute("SELECT COUNT(*) c FROM messages WHERE hospital_pk=? AND substr(created_at,1,10)=?", (hid,d)).fetchone()["c"]
+                    chart.append({"day": d[5:], "count": cnt})
                 return self.send_json({"messages_today":msgs_today,"followups_today":fu_today,
-                    "alerts":alerts,"todays_messages":todays,"replies_today":taken,
+                    "calls_today":calls_today,"alerts":alerts,"active_alerts":active_alerts,
+                    "todays_messages":todays,"replies_today":replies,"chart":chart,
                     "patients_total":conn.execute("SELECT COUNT(*) c FROM patients WHERE hospital_pk=?", (hid,)).fetchone()["c"]})
             if path == "/api/patients":
                 q = (parse_qs(parsed.query).get("search",[""])[0] or "").strip()
                 rows = conn.execute("SELECT * FROM patients WHERE hospital_pk=? ORDER BY id DESC",(hid,)).fetchall()
                 out=[]
                 for r in rows:
-                    d=dict(r)
-                    if q and q.lower() not in (d["patient_id"]+" "+d["name"]+" "+(d["mobile"] or "")).lower(): continue
-                    try: d["medicine_times"]=json.loads(d["medicine_times"] or "[]")
-                    except Exception: d["medicine_times"]=[]
+                    d=patient_dict(r)
+                    if q and q.lower() not in (d["patient_id"]+" "+d["name"]+" "+(d["mobile"] or "")+" "+(d["disease"] or "")).lower(): continue
                     out.append(d)
                 return self.send_json({"patients":out})
+            m = re.match(r"/api/patients/(\d+)$", path)
+            if m:
+                ppk=int(m.group(1))
+                p=conn.execute("SELECT * FROM patients WHERE id=? AND hospital_pk=?",(ppk,hid)).fetchone()
+                if not p: return self.send_json({"error":"Patient not found"},404)
+                return self.send_json({"patient":patient_dict(p),
+                    "messages":[dict(r) for r in conn.execute("SELECT * FROM messages WHERE patient_pk=? ORDER BY id DESC LIMIT 50",(ppk,))],
+                    "calls":[dict(r) for r in conn.execute("SELECT * FROM calls WHERE patient_pk=? ORDER BY id DESC LIMIT 50",(ppk,))],
+                    "summaries":[dict(r) for r in conn.execute("SELECT * FROM summaries WHERE patient_pk=? ORDER BY id DESC LIMIT 50",(ppk,))],
+                    "alerts":[dict(r) for r in conn.execute("SELECT * FROM alerts WHERE patient_pk=? ORDER BY id DESC LIMIT 50",(ppk,))],
+                    "reports":[dict(r) for r in conn.execute("SELECT * FROM reports WHERE patient_pk=? ORDER BY id DESC LIMIT 50",(ppk,))]})
             if path == "/api/messages":
-                rows=[dict(r) for r in conn.execute("SELECT * FROM messages WHERE hospital_pk=? ORDER BY id DESC LIMIT 100",(hid,))]
+                rows=[dict(r) for r in conn.execute("SELECT * FROM messages WHERE hospital_pk=? ORDER BY id DESC LIMIT 200",(hid,))]
                 return self.send_json({"messages":rows})
+            if path == "/api/calls":
+                return self.send_json({"calls":[dict(r) for r in conn.execute("SELECT * FROM calls WHERE hospital_pk=? ORDER BY id DESC LIMIT 100",(hid,))]})
             if path == "/api/alerts":
-                return self.send_json({"alerts":[dict(r) for r in conn.execute("SELECT * FROM alerts WHERE hospital_pk=? ORDER BY id DESC LIMIT 50",(hid,))]})
+                return self.send_json({"alerts":[dict(r) for r in conn.execute("SELECT * FROM alerts WHERE hospital_pk=? ORDER BY id DESC LIMIT 100",(hid,))]})
+            if path == "/api/settings":
+                s = get_settings(conn, hid)
+                masked = {k: (v[:4]+"••••" if ("token" in k or "key" in k) and v else v) for k,v in s.items()}
+                return self.send_json({"settings":masked, "has_sms_keys": bool(s.get("sms_sid") and s.get("sms_token") and s.get("sms_from")),
+                                       "has_call_keys": bool(s.get("call_sid") and s.get("call_token") and s.get("call_from"))})
             if path == "/api/staff":
                 if sess["role"]!="Doctor": return self.send_json({"error":"Doctor only"},403)
                 return self.send_json({"staff":[dict(r) for r in conn.execute("SELECT * FROM staff WHERE hospital_pk=? ORDER BY id",(hid,))]})
@@ -258,7 +337,9 @@ class Handler(BaseHTTPRequestHandler):
                    body.get("medicine_end") or "",body.get("language") or "Hindi",days,fu,body.get("weight") or "",
                    body.get("height") or "",body.get("address") or "",body.get("report_name") or "",who,now_iso()))
                 ppk = conn.execute("SELECT last_insert_rowid() r").fetchone()["r"]
-                # one automatic medicine reminder
+                if body.get("report_name"):
+                    conn.execute("INSERT INTO reports(hospital_pk,patient_pk,patient_id,name,created_by,created_at) VALUES(?,?,?,?,?,?)",
+                                 (hid,ppk,pid,body.get("report_name"),who,now_iso()))
                 conn.execute("""INSERT INTO messages(hospital_pk,patient_pk,patient_id,type,body,status,automatic,scheduled_at,created_by,created_at)
                   VALUES(?,?,?,?,?,'Scheduled',1,?,'System',?)""",
                   (hid,ppk,pid,"Medicine Reminder",f"Namaste {name.split()[0]} ji, {body.get('disease','')} ki dawai time par le lein. - Seva Aspatal",now_iso(),now_iso()))
@@ -275,6 +356,8 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     rname=body.get("report_name") or "report.pdf"
                     conn.execute("UPDATE patients SET report_name=? WHERE id=?", (rname,ppk))
+                    conn.execute("INSERT INTO reports(hospital_pk,patient_pk,patient_id,name,created_by,created_at) VALUES(?,?,?,?,?,?)",
+                                 (hid,ppk,p["patient_id"],rname,who,now_iso()))
                     conn.execute("""INSERT INTO messages(hospital_pk,patient_pk,patient_id,type,body,status,automatic,scheduled_at,created_by,created_at)
                       VALUES(?,?,?,?,?,'Scheduled',1,?,'System',?)""",
                       (hid,ppk,p["patient_id"],"Report Ready",f"Namaste {p['name'].split()[0]} ji, aapki report taiyaar hai. Kripya hospital aakar le lein.",now_iso(),now_iso()))
@@ -292,10 +375,15 @@ class Handler(BaseHTTPRequestHandler):
                   "Extra Test":f"Namaste {p['name'].split()[0]} ji, ek extra jaanch karwani hai. Kripya hospital aayein.",
                   "Condition Check":f"Namaste {p['name'].split()[0]} ji, ab aapki tabiyat kaisi hai? Reply karke batayein."}
                 text=body.get("body") or defaults.get(mtype,"")
+                settings = get_settings(conn, hid)
+                ok, detail = try_twilio_sms(settings, p["mobile"], text)
+                if ok: status = "Sent (Real SMS)"
+                elif "Keys not added" in detail: status = "Sent (Simulated)"
+                else: status = "Failed (Real SMS)"
                 conn.execute("""INSERT INTO messages(hospital_pk,patient_pk,patient_id,type,body,status,automatic,scheduled_at,created_by,created_at)
-                  VALUES(?,?,?,?,?,'Sent',0,?,?,?)""",(hid,ppk,p["patient_id"],mtype,text,now_iso(),who,now_iso()))
-                log_activity(conn,hid,who,f"Sent {mtype} message to {p['patient_id']} (demo)"); conn.commit()
-                return self.send_json({"ok":True})
+                  VALUES(?,?,?,?,?,?,0,?,?,?)""",(hid,ppk,p["patient_id"],mtype,text,status,now_iso(),who,now_iso()))
+                log_activity(conn,hid,who,f"Sent {mtype} message to {p['patient_id']} [{status}] {detail}"); conn.commit()
+                return self.send_json({"ok":True,"status":status,"detail":detail})
             m = re.match(r"/api/messages/(\d+)/stop$", path)
             if m:
                 conn.execute("UPDATE messages SET status='Stopped' WHERE id=? AND hospital_pk=? AND status='Scheduled'", (int(m.group(1)),hid))
@@ -309,10 +397,62 @@ class Handler(BaseHTTPRequestHandler):
                 summary = f"{p['name']} ({p['patient_id']}) replied: \"{text}\"" + (" — SERIOUS, doctor ko batayein." if serious else " — sab theek lag raha hai.")
                 conn.execute("INSERT INTO summaries(hospital_pk,patient_pk,patient_id,text,created_at) VALUES(?,?,?,?,?)",(hid,ppk,p["patient_id"],summary,now_iso()))
                 if serious:
-                    conn.execute("INSERT INTO alerts(hospital_pk,patient_pk,patient_id,text,created_at) VALUES(?,?,?,?,?)",
+                    conn.execute("INSERT INTO alerts(hospital_pk,patient_pk,patient_id,text,created_at,source) VALUES(?,?,?,?,?,'Message')",
                         (hid,ppk,p["patient_id"],f"ALERT: {p['name']} — \"{text}\"",now_iso()))
                 log_activity(conn,hid,who,f"Patient reply simulated for {p['patient_id']}"+(" (ALERT)" if serious else "")); conn.commit()
                 return self.send_json({"ok":True,"alert":serious})
+            if path == "/api/calls":
+                ppk=int(body.get("patient_pk") or 0)
+                p=conn.execute("SELECT * FROM patients WHERE id=? AND hospital_pk=?",(ppk,hid)).fetchone()
+                if not p: return self.send_json({"error":"Patient not found"},404)
+                ctype = body.get("type") or "Condition Check"
+                transcript = body.get("transcript") or []
+                patient_text = " ".join([str(t.get("text","")) for t in transcript if t.get("who")=="Patient"])
+                serious = any(w in patient_text.lower() for w in SERIOUS_WORDS)
+                answers = [str(t.get("text","")).strip() for t in transcript if t.get("who")=="Patient" and str(t.get("text","")).strip()]
+                summary = f"{ctype} call to {p['name']} ({p['patient_id']}): " + ("; ".join(answers[:3]) if answers else "No reply captured.") + (" — SERIOUS, doctor ko batayein." if serious else " — sab theek lag raha hai.")
+                outcome = "Alert" if serious else "Completed"
+                conn.execute("""INSERT INTO calls(hospital_pk,patient_pk,patient_id,type,transcript,summary,outcome,duration_sec,channel,created_by,created_at)
+                  VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+                  (hid,ppk,p["patient_id"],ctype,json.dumps(transcript,ensure_ascii=False),summary,outcome,
+                   int(body.get("duration_sec") or 0), body.get("channel") or "Browser Test", who, now_iso()))
+                cid = conn.execute("SELECT last_insert_rowid() r").fetchone()["r"]
+                conn.execute("INSERT INTO summaries(hospital_pk,patient_pk,patient_id,text,created_at) VALUES(?,?,?,?,?)",(hid,ppk,p["patient_id"],summary,now_iso()))
+                if serious:
+                    conn.execute("INSERT INTO alerts(hospital_pk,patient_pk,patient_id,text,created_at,source) VALUES(?,?,?,?,?,'Call')",
+                        (hid,ppk,p["patient_id"],f"CALL ALERT: {p['name']} — \"{patient_text[:160]}\"",now_iso()))
+                log_activity(conn,hid,who,f"Voice call ({ctype}) to {p['patient_id']}"+(" (ALERT)" if serious else "")); conn.commit()
+                return self.send_json({"ok":True,"call_id":cid,"alert":serious,"summary":summary})
+            m = re.match(r"/api/alerts/(\d+)/resolve$", path)
+            if m:
+                conn.execute("UPDATE alerts SET resolved=1, seen=1 WHERE id=? AND hospital_pk=?", (int(m.group(1)),hid))
+                log_activity(conn,hid,who,f"Resolved alert #{m.group(1)}"); conn.commit()
+                return self.send_json({"ok":True})
+            if path == "/api/settings":
+                allowed = ["sms_provider","sms_sid","sms_token","sms_from","call_provider","call_sid","call_token","call_from"]
+                for k in allowed:
+                    v = (body.get(k) or "").strip()
+                    if v and "••••" not in v:
+                        conn.execute("INSERT INTO settings(hospital_pk,key,value) VALUES(?,?,?) ON CONFLICT(hospital_pk,key) DO UPDATE SET value=excluded.value",
+                                     (hid,k,v))
+                log_activity(conn,hid,who,"Updated provider settings"); conn.commit()
+                return self.send_json({"ok":True})
+            if path == "/api/settings/test-call":
+                s = get_settings(conn, hid)
+                missing = [n for n,k in [("Provider","call_provider"),("Account SID / API Key","call_sid"),("Auth Token","call_token"),("From Number","call_from")] if not (s.get(k) or "").strip()]
+                if missing:
+                    return self.send_json({"ok":False,"message":"Calling keys incomplete. Missing: "+", ".join(missing)+". Add them above and Save. Browser voice-call test works without keys."})
+                return self.send_json({"ok":True,"message":"Calling fields are filled. Note: this laptop build does not place real phone calls yet — real calling needs the provider's voice API integration + a paid account. Browser voice-call test works now."})
+            if path == "/api/settings/test-sms":
+                s = get_settings(conn, hid)
+                to = (body.get("to") or "").strip()
+                if not to: return self.send_json({"ok":False,"message":"Enter a mobile number to send the test SMS to."})
+                ok, detail = try_twilio_sms(s, to, "Voice AI Care test SMS from your hospital laptop app.")
+                log_activity(conn,hid,who,f"Test SMS to {to}: {detail}"); conn.commit()
+                if ok: return self.send_json({"ok":True,"message":"Real test SMS sent. "+detail})
+                if "Keys not added" in detail:
+                    return self.send_json({"ok":False,"message":"Keys not added — message simulated. Add Twilio SID, token and from-number above, Save, then test again."})
+                return self.send_json({"ok":False,"message":"Real SMS failed. "+detail})
             if path == "/api/staff":
                 if sess["role"]!="Doctor": return self.send_json({"error":"Doctor only"},403)
                 conn.execute("INSERT INTO staff(hospital_pk,name,mobile,role,login_on) VALUES(?,?,?,?,1)",
@@ -352,57 +492,205 @@ class Handler(BaseHTTPRequestHandler):
 
 HTML = r"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Voice AI Care — Demo</title>
+<title>Voice AI Care — Laptop v2 · Design v2</title>
 <style>
-*{box-sizing:border-box} body{margin:0;font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;background:linear-gradient(135deg,#fdfbfb,#ebedee);color:#1f2430}
-.topbar{background:linear-gradient(90deg,#0ea5a4,#2563eb,#7c3aed);color:#fff;padding:14px 16px;position:sticky;top:0;z-index:10}
-.topbar h1{margin:0;font-size:22px} .topbar small{opacity:.9}
-.wrap{max-width:980px;margin:0 auto;padding:14px}
-.card{background:#fff;border-radius:16px;padding:16px;margin:12px 0;box-shadow:0 6px 24px rgba(31,36,48,.08)}
-.btn{display:inline-block;border:0;border-radius:12px;padding:12px 18px;font-size:16px;font-weight:600;cursor:pointer;background:linear-gradient(90deg,#0ea5a4,#2563eb);color:#fff;margin:4px 4px 4px 0}
-.btn.alt{background:#eef2ff;color:#2563eb} .btn.red{background:linear-gradient(90deg,#ef4444,#f97316)} .btn.green{background:linear-gradient(90deg,#22c55e,#0ea5a4)}
-.btn.small{padding:8px 12px;font-size:14px}
-input,select,textarea{width:100%;padding:12px;border:1px solid #d7dce6;border-radius:10px;font-size:16px;margin:6px 0 12px}
-label{font-weight:600;font-size:14px} .tabs{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
-.tab{padding:10px 16px;border-radius:999px;background:#eef2ff;cursor:pointer;font-weight:600}
-.tab.on{background:linear-gradient(90deg,#0ea5a4,#2563eb);color:#fff}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
-.stat{border-radius:14px;padding:14px;color:#fff} .stat b{font-size:26px;display:block}
-.s1{background:linear-gradient(135deg,#0ea5a4,#22c55e)} .s2{background:linear-gradient(135deg,#2563eb,#7c3aed)}
-.s3{background:linear-gradient(135deg,#f59e0b,#f97316)} .s4{background:linear-gradient(135deg,#ef4444,#ec4899)}
-.alertbox{background:#fef2f2;border:2px solid #ef4444;border-radius:12px;padding:12px;margin:8px 0}
-.err{background:#fef2f2;color:#b91c1c;border-radius:10px;padding:10px;margin:8px 0;display:none}
-.ok{background:#ecfdf5;color:#047857;border-radius:10px;padding:10px;margin:8px 0;display:none}
-.badge{display:inline-block;padding:2px 8px;border-radius:999px;background:#eef2ff;font-size:12px;font-weight:700}
-.demo-note{background:#fffbeb;border:1px dashed #f59e0b;border-radius:10px;padding:10px;font-size:14px}
-.patient{border:1px solid #e5e9f2;border-radius:12px;padding:12px;margin:8px 0}
-.hidden{display:none} img.preview{max-width:100%;border-radius:12px;margin:8px 0}
-nav.mainnav{display:flex;gap:8px;flex-wrap:wrap}
-@media(max-width:640px){.btn{width:100%}}
+*{box-sizing:border-box}
+:root{
+ --bg:#060607; --panel:#0D0D10; --panel2:#101014; --line:#26262B; --line2:#33333B;
+ --ink:#F2F2F5; --muted:#94949B; --faint:#6B6B73;
+ --violet:#8A3BC3; --violet2:#A855F7; --teal:#2DD4BF; --teal2:#0EA5A4; --coral:#FB7185; --red:#F87171; --amber:#FBBF24;
+ --sans:"Segoe UI",Inter,system-ui,-apple-system,Roboto,Arial,sans-serif;
+ --serif:Georgia,"Times New Roman",serif;
+}
+html{scroll-behavior:smooth}
+body{margin:0;font-family:var(--sans);color:var(--ink);background:var(--bg);min-height:100vh;overflow-x:hidden;font-size:16px;line-height:1.55;-webkit-font-smoothing:antialiased}
+a{color:var(--teal)}
+::selection{background:rgba(138,59,195,.45);color:#fff}
+.blob{position:fixed;border-radius:50%;filter:blur(90px);opacity:.28;pointer-events:none;z-index:0;animation:floatSlow 22s ease-in-out infinite}
+.b1{width:460px;height:460px;background:#5B21B6;top:-160px;left:-120px}
+.b2{width:520px;height:520px;background:#0F766E;top:8%;right:-200px;animation-delay:-7s;opacity:.20}
+.b3{width:380px;height:380px;background:#7C3AED;bottom:-160px;left:34%;animation-delay:-13s;opacity:.16}
+.b4{width:260px;height:260px;background:#DB2777;bottom:14%;right:14%;animation-delay:-4s;opacity:.12}
+@keyframes floatSlow{0%,100%{transform:translateY(0) scale(1)}50%{transform:translateY(-26px) scale(1.05)}}
+.eyebrow{display:block;font-size:11px;letter-spacing:.2em;text-transform:uppercase;color:var(--muted);font-weight:600;margin:0 0 14px}
+.eyebrow.violet{color:#C084FC}
+.serif{font-family:var(--serif);font-weight:500;letter-spacing:.01em}
+.pid-label{font-size:11px;letter-spacing:.18em;text-transform:uppercase;color:#C084FC;font-weight:700}
+/* ---------- Silk gradient ---------- */
+.silk{position:relative;overflow:hidden;background:
+ radial-gradient(120% 90% at 12% 8%,rgba(168,85,247,.55) 0%,rgba(138,59,195,.28) 34%,transparent 62%),
+ radial-gradient(110% 100% at 88% 22%,rgba(45,212,191,.34) 0%,rgba(14,165,164,.14) 42%,transparent 68%),
+ radial-gradient(90% 90% at 55% 105%,rgba(219,39,119,.22) 0%,transparent 55%),
+ linear-gradient(145deg,#1B1030 0%,#0B0B12 46%,#06231F 100%)}
+.silk::after{content:"";position:absolute;inset:0;background:radial-gradient(rgba(192,132,252,.5) 1px,transparent 1.4px);background-size:14px 14px;opacity:.10;mask-image:linear-gradient(135deg,#000 0%,transparent 55%);-webkit-mask-image:linear-gradient(135deg,#000 0%,transparent 55%);pointer-events:none}
+/* ---------- Auth ---------- */
+.authwrap{position:relative;z-index:2;max-width:1400px;margin:0 auto;padding:0 0 72px}
+.authsplit{display:grid;grid-template-columns:1.08fr .92fr;min-height:100vh}
+.authhero{padding:72px 64px;display:flex;flex-direction:column;justify-content:space-between;gap:48px}
+.authhero .brandline{display:flex;align-items:center;gap:16px}
+.logo-badge{width:56px;height:56px;border-radius:16px;background:linear-gradient(145deg,var(--violet),var(--teal2));display:grid;place-items:center;border:1px solid rgba(255,255,255,.18);flex:0 0 auto}
+.brandline b{font-size:15px;letter-spacing:.22em;text-transform:uppercase;font-weight:700}
+.brandline small{display:block;color:var(--muted);letter-spacing:.14em;text-transform:uppercase;font-size:10px;margin-top:3px}
+.authhero h1{font-size:clamp(38px,4.6vw,58px);font-weight:450;line-height:1.08;letter-spacing:-.01em;margin:0 0 22px;max-width:560px}
+.tagline-mask{height:34px;overflow:hidden;position:relative}
+.tagline{font-family:var(--serif);font-style:italic;font-size:22px;color:#D8B4FE;transition:opacity .55s ease,transform .55s ease}
+.tagline.out{opacity:0;transform:translateY(14px)}
+.authhero .sig{font-family:var(--serif);font-style:italic;color:var(--muted);font-size:16px;border-top:1px solid rgba(255,255,255,.14);padding-top:22px;max-width:460px}
+.authside{padding:72px 56px;display:flex;flex-direction:column;justify-content:center;background:var(--bg)}
+.authcard{width:100%;max-width:520px;margin:0 auto}
+.authcard h2{font-size:32px;font-weight:500;margin:0 0 8px;letter-spacing:-.01em}
+.authcard .sub{color:var(--muted);font-size:15px;margin:0 0 34px}
+.tabs{display:flex;gap:22px;flex-wrap:wrap;margin-bottom:30px;border-bottom:1px solid var(--line);padding-bottom:0}
+.tab{padding:0 0 12px;cursor:pointer;font-size:11px;letter-spacing:.18em;text-transform:uppercase;font-weight:650;color:var(--faint);border-bottom:2px solid transparent;margin-bottom:-1px;transition:color .3s,border-color .3s;min-height:44px;display:flex;align-items:center}
+.tab:hover{color:var(--ink)} .tab.on{color:#C084FC;border-bottom-color:var(--violet)}
+.glass{background:var(--panel);border:1px solid var(--line);border-radius:20px}
+.authside input,.authside select{background:transparent;border:0;border-bottom:1px solid var(--line2);border-radius:0;padding:12px 2px;color:var(--ink)}
+.authside input:focus{outline:none;border-bottom-color:var(--violet2);box-shadow:0 1px 0 var(--violet2)}
+.hero{text-align:left;padding:0}
+/* ---------- App shell ---------- */
+.shell{position:relative;z-index:2;display:grid;grid-template-columns:264px 1fr;min-height:100vh}
+.side{position:sticky;top:0;height:100vh;padding:34px 22px;background:#08080A;border-right:1px solid var(--line);display:flex;flex-direction:column;gap:4px}
+.side .brand{display:flex;gap:14px;align-items:center;padding:2px 8px 28px;border-bottom:1px solid var(--line);margin-bottom:22px}
+.side .brand .logo-badge{width:44px;height:44px;border-radius:12px}
+.side h2{margin:0;font-size:14px;letter-spacing:.2em;text-transform:uppercase;font-weight:700}
+.side small{color:var(--faint);letter-spacing:.14em;text-transform:uppercase;font-size:9.5px}
+.navbtn{display:flex;align-items:center;gap:12px;width:100%;text-align:left;border:0;background:transparent;color:var(--muted);padding:13px 12px 13px 16px;border-left:2px solid transparent;font-size:11.5px;letter-spacing:.16em;text-transform:uppercase;font-weight:650;cursor:pointer;transition:color .3s,border-color .3s,background .3s;min-height:46px;font-family:var(--sans)}
+.navbtn svg{flex:0 0 auto;opacity:.75}
+.navbtn:hover{color:var(--ink);background:rgba(255,255,255,.03)}
+.navbtn.on{color:#C084FC;border-left-color:var(--violet);background:linear-gradient(90deg,rgba(138,59,195,.14),transparent 70%)}
+.side .spacer{flex:1}
+.side .who{font-size:12px;color:var(--muted);padding:16px 10px 8px;border-top:1px solid var(--line);line-height:1.6}
+.main{padding:56px clamp(22px,4.5vw,72px) 110px;max-width:1400px;width:100%;margin:0 auto}
+.page{animation:pageIn .6s cubic-bezier(.22,.61,.36,1) both}
+.hidden{display:none!important}
+@keyframes pageIn{from{opacity:0;transform:translateY(16px)}to{opacity:1;transform:none}}
+.pagehead{display:flex;justify-content:space-between;align-items:flex-end;gap:24px;flex-wrap:wrap;margin:0 0 36px}
+.pagehead h2{font-size:clamp(34px,3.4vw,48px);font-weight:450;margin:0;letter-spacing:-.01em;line-height:1.1}
+.pagehead p{color:var(--muted);margin:10px 0 0;font-size:15.5px;max-width:560px}
+.hero-card{padding:44px;border-radius:24px;border:1px solid var(--line);position:relative}
+.hero-card h3{margin:0 0 8px;font-size:clamp(26px,2.6vw,36px);font-weight:500;position:relative;z-index:1}
+.hero-card p{margin:4px 0;color:#C9C9D1;position:relative;z-index:1}
+.marquee{overflow:hidden;border-top:1px solid var(--line);border-bottom:1px solid var(--line);margin:28px 0 6px;padding:13px 0;white-space:nowrap}
+.marquee-track{display:inline-block;animation:marq 30s linear infinite;font-size:11px;letter-spacing:.32em;text-transform:uppercase;color:var(--faint)}
+@keyframes marq{from{transform:translateX(0)}to{transform:translateX(-50%)}}
+.grid{display:grid;gap:22px}
+.g4{grid-template-columns:repeat(auto-fit,minmax(205px,1fr))}
+.g2{grid-template-columns:repeat(auto-fit,minmax(330px,1fr))}
+.g3{grid-template-columns:repeat(auto-fit,minmax(265px,1fr))}
+.stat{padding:30px 28px;border-radius:20px;background:var(--panel);border:1px solid var(--line);position:relative;overflow:hidden;transition:border-color .45s,transform .45s,box-shadow .45s;min-height:158px;display:flex;flex-direction:column;justify-content:flex-end}
+.stat::after{content:"";position:absolute;inset:0;background:radial-gradient(rgba(192,132,252,.55) 1px,transparent 1.4px);background-size:13px 13px;opacity:.08;mask-image:linear-gradient(135deg,#000,transparent 60%);-webkit-mask-image:linear-gradient(135deg,#000,transparent 60%)}
+.stat:hover{border-color:#4B2A6B;transform:translateY(-4px);box-shadow:0 18px 44px rgba(138,59,195,.16)}
+.stat-num{position:absolute;top:16px;right:22px;font-size:52px;font-weight:300;color:rgba(255,255,255,.10);line-height:1;font-family:var(--sans)}
+.stat b{font-size:40px;display:block;line-height:1.05;font-weight:450;position:relative;z-index:1}
+.stat span{font-size:11px;letter-spacing:.18em;text-transform:uppercase;color:var(--muted);font-weight:650;position:relative;z-index:1;margin-top:8px}
+.s-teal b{color:var(--teal)} .s-blue b{color:#93C5FD} .s-orange b{color:var(--amber)} .s-pink b{color:var(--red)} .s-violet b{color:#C084FC} .s-cyan b{color:#67E8F9}
+.card{padding:32px;margin:22px 0;border-radius:20px}
+.card h3{margin:0 0 16px;font-size:21px;font-weight:550}
+.card h4{margin:24px 0 10px;font-size:15px;font-weight:650}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:9px;border:1px solid transparent;border-radius:999px;padding:13px 24px;min-height:48px;font-size:14.5px;font-weight:650;letter-spacing:.02em;cursor:pointer;color:#fff;background:linear-gradient(92deg,var(--violet),var(--teal2));margin:5px 8px 5px 0;transition:transform .35s,box-shadow .35s,border-color .35s,color .35s;font-family:var(--sans)}
+.btn::after{content:"→";font-weight:400;opacity:.85}
+.btn:hover{transform:translateY(-2px);box-shadow:0 14px 34px rgba(138,59,195,.30)}
+.btn:active{transform:scale(.98)}
+.btn.alt{background:transparent;color:var(--ink);border-color:var(--line2);box-shadow:none}
+.btn.alt:hover{border-color:var(--violet2);color:#E9D5FF}
+.btn.red{background:linear-gradient(92deg,#B91C1C,#E11D48)}
+.btn.green{background:linear-gradient(92deg,#0F766E,#0EA5A4)}
+.btn.violet{background:linear-gradient(92deg,#6D28D9,#A855F7)}
+.btn.small{padding:9px 16px;min-height:44px;font-size:13px}
+.btn.small::after{content:""}
+input,select,textarea{width:100%;padding:13px 15px;border:1px solid var(--line2);border-radius:12px;font-size:15.5px;margin:7px 0 18px;background:var(--panel2);color:var(--ink);font-family:var(--sans);transition:border-color .3s}
+input:focus,select:focus,textarea:focus{outline:none;border-color:var(--violet2);box-shadow:0 0 0 3px rgba(138,59,195,.18)}
+input[type="checkbox"]{width:auto;margin:0 8px 0 0;accent-color:var(--violet)}
+input[type="file"]{padding:11px}
+label{font-weight:600;font-size:11px;letter-spacing:.16em;text-transform:uppercase;color:var(--muted)}
+.fgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(235px,1fr));gap:0 26px}
+.section-title{margin:38px 0 18px;font-size:11px;letter-spacing:.22em;text-transform:uppercase;font-weight:700;color:#C084FC;border-top:1px solid var(--line);padding-top:24px}
+.section-title:first-of-type{border-top:0;padding-top:0;margin-top:6px}
+.badge{display:inline-block;padding:4px 11px;border-radius:999px;background:rgba(138,59,195,.14);color:#D8B4FE;font-size:10.5px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;border:1px solid rgba(168,85,247,.28)}
+.badge.red{background:rgba(248,113,113,.12);color:#FCA5A5;border-color:rgba(248,113,113,.35)}
+.badge.green{background:rgba(45,212,191,.10);color:#5EEAD4;border-color:rgba(45,212,191,.32)}
+.badge.amber{background:rgba(251,191,36,.10);color:#FCD34D;border-color:rgba(251,191,36,.32)}
+.badge.grey{background:rgba(255,255,255,.05);color:var(--muted);border-color:var(--line2)}
+.err{background:rgba(248,113,113,.09);color:#FCA5A5;border:1px solid rgba(248,113,113,.35);border-radius:12px;padding:13px 15px;margin:12px 0;display:none;font-size:14.5px}
+.ok{background:rgba(45,212,191,.08);color:#5EEAD4;border:1px solid rgba(45,212,191,.32);border-radius:12px;padding:13px 15px;margin:12px 0;display:none;font-size:14.5px}
+.note{background:var(--panel2);border:1px dashed #4B2A6B;border-radius:16px;padding:18px 20px;font-size:14.5px;line-height:1.6;color:#D6D6DE;margin:14px 0}
+.alertbox{background:rgba(248,113,113,.06);border:1px solid rgba(248,113,113,.4);border-left:3px solid var(--red);border-radius:16px;padding:20px 22px;margin:14px 0}
+table{width:100%;border-collapse:collapse;font-size:14.5px}
+th{text-align:left;color:var(--faint);font-size:10.5px;text-transform:uppercase;letter-spacing:.16em;padding:12px 10px;border-bottom:1px solid var(--line2);font-weight:700}
+td{padding:14px 10px;border-bottom:1px solid var(--line);vertical-align:top;color:#E4E4EA}
+tr:hover td{background:rgba(138,59,195,.05)}
+.pcard{padding:28px;border-radius:20px;transition:border-color .45s,transform .45s,box-shadow .45s}
+.pcard:hover{border-color:#4B2A6B;transform:translateY(-4px);box-shadow:0 18px 44px rgba(138,59,195,.15)}
+.avatar{width:60px;height:60px;border-radius:50%;display:grid;place-items:center;color:#fff;font-weight:700;font-size:19px;background:linear-gradient(145deg,var(--violet),var(--teal2));border:2px solid rgba(255,255,255,.16);outline:2px solid rgba(138,59,195,.35);outline-offset:3px;flex:0 0 auto;font-family:var(--serif)}
+.rowflex{display:flex;gap:16px;align-items:center;flex-wrap:wrap}
+.muted{color:var(--muted)} .small{font-size:13px}
+.timeline{border-left:1px solid var(--line2);margin-left:10px;padding-left:28px}
+.titem{position:relative;padding:13px 0;border-bottom:1px solid rgba(38,38,43,.6)}
+.titem:last-child{border-bottom:0}
+.titem:before{content:"";position:absolute;left:-35px;top:21px;width:13px;height:13px;border-radius:50%;background:var(--bg);border:2px solid var(--violet2)}
+.ptabs{display:flex;gap:26px;flex-wrap:wrap;margin:26px 0 8px;border-bottom:1px solid var(--line)}
+.ptab{padding:0 0 13px;cursor:pointer;font-size:11px;letter-spacing:.18em;text-transform:uppercase;font-weight:650;color:var(--faint);border-bottom:2px solid transparent;margin-bottom:-1px;transition:color .3s,border-color .3s;min-height:44px;display:flex;align-items:center}
+.ptab:hover{color:var(--ink)} .ptab.on{color:#C084FC;border-bottom-color:var(--violet)}
+.bubble{max-width:84%;padding:13px 16px;border-radius:18px;margin:8px 0;line-height:1.55;animation:pageIn .4s ease both;font-size:15px}
+.b-ai{background:rgba(138,59,195,.13);border:1px solid rgba(168,85,247,.25);border-bottom-left-radius:6px}
+.b-pat{background:rgba(45,212,191,.09);border:1px solid rgba(45,212,191,.25);margin-left:auto;border-bottom-right-radius:6px}
+.modal-bg{position:fixed;inset:0;background:rgba(3,3,5,.78);backdrop-filter:blur(8px);z-index:60;display:grid;place-items:center;padding:18px}
+.modal{width:min(680px,100%);max-height:92vh;overflow:auto;border-radius:24px;padding:36px;background:var(--panel);border:1px solid var(--line2);box-shadow:0 40px 100px rgba(0,0,0,.65)}
+.ringwrap{text-align:center;padding:10px 0 4px}
+.ring{width:108px;height:108px;margin:0 auto;border-radius:50%;background:linear-gradient(145deg,var(--violet),var(--teal2));display:grid;place-items:center;color:#fff;font-size:34px;font-weight:700;font-family:var(--serif);position:relative;animation:pulse 1.8s ease-in-out infinite}
+@keyframes pulse{0%,100%{box-shadow:0 0 0 0 rgba(168,85,247,.35)}50%{box-shadow:0 0 0 28px rgba(168,85,247,0)}}
+.eq{display:flex;gap:5px;justify-content:center;align-items:flex-end;height:34px;margin:14px 0}
+.eq i{width:6px;border-radius:4px;background:linear-gradient(180deg,var(--teal),var(--violet2));animation:eq .95s ease-in-out infinite}
+@keyframes eq{0%,100%{height:9px}50%{height:32px}}
+.bottomnav{display:none}
+img.preview{max-width:100%;border-radius:16px;margin:10px 0;border:1px solid var(--line2)}
+canvas.chart{width:100%;height:220px}
+details summary{color:#C084FC}
+@media(max-width:900px){
+ .shell{grid-template-columns:1fr}.side{display:none}.main{padding:30px 18px 120px}
+ .authsplit{grid-template-columns:1fr;min-height:auto}
+ .authhero{padding:44px 24px 30px;gap:28px}
+ .authside{padding:34px 22px 60px}
+ .bottomnav{display:flex;position:fixed;left:10px;right:10px;bottom:10px;z-index:50;background:rgba(10,10,13,.94);backdrop-filter:blur(14px);border:1px solid var(--line2);border-radius:20px;padding:8px;overflow-x:auto;gap:2px}
+ .bottomnav button{flex:1;min-width:66px;border:0;background:transparent;border-radius:14px;padding:10px 4px;font-size:9.5px;letter-spacing:.12em;text-transform:uppercase;font-weight:700;color:var(--faint);cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:4px;min-height:52px;font-family:var(--sans)}
+ .bottomnav button.on{color:#C084FC;background:rgba(138,59,195,.14)}
+ .hero-card{padding:30px 24px}.card{padding:26px 22px}
+}
 </style></head><body>
-<div class="topbar"><h1>Voice AI Care</h1><small>Patient care messages for your hospital — Demo</small>
-<div id="hospitalLine" style="margin-top:6px;font-size:14px"></div></div>
-<div class="wrap">
-<div class="demo-note"><b>Demo — not really sent.</b> Messages are simulated on this laptop only. Nothing goes to real SMS/WhatsApp.</div>
+<div class="blob b1"></div><div class="blob b2"></div><div class="blob b3"></div><div class="blob b4"></div>
 
-<!-- LOGIN -->
-<div id="authView">
- <div class="card">
+<!-- ================= AUTH ================= -->
+<div id="authView" class="authwrap">
+ <div class="authsplit">
+  <div class="authhero silk">
+   <div class="brandline"><div class="logo-badge"><svg width="30" height="30" viewBox="0 0 24 24" fill="none"><path d="M12 21s-7.5-4.9-9.7-9.2C.7 8.6 2.6 5 6.1 5c2 0 3.4 1.1 4.2 2.4l1.7 2.6 1.7-2.6C14.5 6.1 15.9 5 17.9 5c3.5 0 5.4 3.6 3.8 6.8C19.5 16.1 12 21 12 21z" fill="#fff"/><path d="M4 12h4l2-4 3 7 2-3h5" stroke="#0B3B36" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+   <div><b>Voice AI Care</b><small>Care, on time</small></div></div>
+   <div>
+    <span class="eyebrow violet">Patient care coordination</span>
+    <h1>Care that reaches every patient, on time.</h1>
+    <div class="tagline-mask"><div class="tagline" id="tagline">Medicine reminders, without the phone tag.</div></div>
+   </div>
+   <p class="sig">“A helper for your staff — never a burden.”</p>
+  </div>
+  <div class="authside">
+   <div class="authcard">
+    <span class="eyebrow">Welcome back</span>
+    <h2>Login to your hospital</h2>
+    <p class="sub">Doctor and staff have separate logins. Staff never needs the doctor password.</p>
   <div class="tabs"><div class="tab on" id="tabDoctor" onclick="showAuth('doctor')">Doctor Login</div>
   <div class="tab" id="tabStaff" onclick="showAuth('staff')">Staff Login</div>
   <div class="tab" id="tabRegister" onclick="showAuth('register')">Create Account</div>
   <div class="tab" id="tabForgot" onclick="showAuth('forgot')">Forgot Password</div></div>
   <div class="err" id="authErr"></div><div class="ok" id="authOk"></div>
-
   <div id="authDoctor">
-    <div class="demo-note">Demo Doctor: Hospital ID <b>sevaaspatal</b> · Password <b>Seva@1234</b>
+    <div class="note">Demo Doctor: Hospital ID <b>sevaaspatal</b> · Password <b>Seva@1234</b><br>
     <button class="btn small green" onclick="fillDoctor()">One-tap fill demo login</button></div>
     <label>Hospital ID (small letters)</label><input id="d_hid" placeholder="sevaaspatal">
     <label>Password</label><input id="d_pw" type="password">
     <button class="btn" onclick="doctorLogin()">Login as Doctor</button>
   </div>
   <div id="authStaff" class="hidden">
-    <div class="demo-note">Demo Nurse: Sunita · Mobile <b>9812345678</b> · OTP <b>1234</b>
+    <div class="note">Demo Nurse: Sunita · Mobile <b>9812345678</b> · OTP <b>1234</b><br>
     <button class="btn small green" onclick="fillStaff()">One-tap fill demo staff</button></div>
     <label>Mobile Number</label><input id="s_mobile" placeholder="9812345678">
     <label>OTP (demo OTP is 1234)</label><input id="s_otp" placeholder="1234">
@@ -424,69 +712,210 @@ nav.mainnav{display:flex;gap:8px;flex-wrap:wrap}
     <label>New Password (min 10: 3 Capital, 3 small, 2 digits, 2 special)</label><input id="f_pw" type="password">
     <button class="btn" onclick="forgotReset()">Set New Password</button>
   </div>
+   </div>
+  </div>
  </div>
 </div>
 
-<!-- APP -->
-<div id="appView" class="hidden">
- <div class="card"><nav class="mainnav">
-  <button class="btn small" onclick="showPage('dash')">Today's List</button>
-  <button class="btn small alt" onclick="showPage('patients')">Patients</button>
-  <button class="btn small alt" onclick="showPage('messages')">Message Log</button>
-  <button class="btn small alt" id="staffBtn" onclick="showPage('staff')">Staff</button>
-  <button class="btn small alt" onclick="showPage('activity')">Who Did What</button>
-  <button class="btn small red" onclick="logout()">Logout</button></nav>
-  <div style="margin-top:8px">Logged in as: <b id="whoLine"></b></div></div>
+<!-- ================= APP ================= -->
+<div id="appView" class="shell hidden">
+ <aside class="side">
+  <div class="brand"><div class="logo-badge"><svg width="26" height="26" viewBox="0 0 24 24" fill="none"><path d="M12 21s-7.5-4.9-9.7-9.2C.7 8.6 2.6 5 6.1 5c2 0 3.4 1.1 4.2 2.4l1.7 2.6 1.7-2.6C14.5 6.1 15.9 5 17.9 5c3.5 0 5.4 3.6 3.8 6.8C19.5 16.1 12 21 12 21z" fill="#fff"/><path d="M4 12h4l2-4 3 7 2-3h5" stroke="#0f766e" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+  <div><h2>Voice AI Care</h2><small>Laptop v2</small></div></div>
+  <div id="sideNav"></div>
+  <div class="spacer"></div>
+  <div class="who" id="sideWho"></div>
+  <button class="navbtn" onclick="logout()"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></svg>Logout</button>
+ </aside>
 
- <div id="page-dash">
-   <div class="grid"><div class="stat s1"><b id="stMsg">0</b>Messages today</div>
-   <div class="stat s2"><b id="stFu">0</b>Follow-ups today</div>
-   <div class="stat s3"><b id="stRep">0</b>Patient replies today</div>
-   <div class="stat s4"><b id="stAlert">0</b>Red alerts</div></div>
-   <div class="card"><h3>Red Alerts (only on trouble)</h3><div id="alertList">No alerts.</div></div>
-   <div class="card"><h3>Today's Messages</h3><div id="todayMsgs">—</div></div>
-   <div class="card"><h3>Saved Summaries</h3><div id="summaryList">—</div></div>
- </div>
+ <main class="main">
+  <!-- DASHBOARD -->
+  <section id="page-dashboard" class="page">
+    <div class="hero-card silk"><span class="eyebrow violet" style="position:relative;z-index:1">Dashboard · Today</span><h3 id="hospName">Hospital</h3><p id="hospLine"></p><p class="small" style="opacity:.9">Today at a glance — messages, calls, follow-ups and alerts.</p></div>
+    <div class="marquee"><div class="marquee-track">Medicine Reminders &nbsp;·&nbsp; Follow-up Care &nbsp;·&nbsp; Report Alerts &nbsp;·&nbsp; Voice Calls &nbsp;·&nbsp; Red Alerts Only When Needed &nbsp;·&nbsp; Medicine Reminders &nbsp;·&nbsp; Follow-up Care &nbsp;·&nbsp; Report Alerts &nbsp;·&nbsp; Voice Calls &nbsp;·&nbsp; Red Alerts Only When Needed &nbsp;·&nbsp;</div></div>
+    <div class="grid g4" style="margin-top:18px">
+      <div class="stat s-teal"><i class="stat-num">01</i><b id="stPatients">0</b><span>Total Patients</span></div>
+      <div class="stat s-blue"><i class="stat-num">02</i><b id="stMsg">0</b><span>Messages Today</span></div>
+      <div class="stat s-cyan"><i class="stat-num">03</i><b id="stReplies">0</b><span>Patient Replies Today</span></div>
+      <div class="stat s-orange"><i class="stat-num">04</i><b id="stFu">0</b><span>Follow-ups Today</span></div>
+      <div class="stat s-violet"><i class="stat-num">05</i><b id="stCalls">0</b><span>Calls Today</span></div>
+      <div class="stat s-pink"><i class="stat-num">06</i><b id="stAlert">0</b><span>Active Red Alerts</span></div>
+    </div>
+    <div class="grid g2">
+      <div class="glass card"><h3>Messages — Last 7 Days</h3><canvas class="chart" id="chartCanvas" width="640" height="220"></canvas><p class="muted small">How many messages were created each day.</p></div>
+      <div class="glass card"><h3>Recent Red Alerts</h3><div id="alertList">No alerts.</div><button class="btn small alt" onclick="showPage('alerts')">Open Alerts Page</button></div>
+    </div>
+    <div class="glass card"><h3>Today's List — Messages Going Today</h3><div class="timeline" id="todayMsgs">—</div></div>
+    <div class="glass card"><h3>Saved Summaries (quiet — no action needed)</h3><div id="summaryList">—</div></div>
+  </section>
 
- <div id="page-patients" class="hidden">
-   <div class="card"><h3>Search Patient (ID / Name / Mobile)</h3>
-   <input id="searchBox" placeholder="RAM45M or Ramesh" oninput="loadPatients()">
-   <button class="btn green" onclick="toggleAdd()">+ Add New Patient</button>
-   <div id="addForm" class="hidden">
-     <h4>Add Patient</h4>
-     <label>Slip / Prescription Photo (demo — preview only)</label>
-     <input type="file" accept="image/*" onchange="previewSlip(event)"><img id="slipImg" class="preview hidden">
-     <button class="btn small alt" onclick="sampleSlip()">Use Sample Slip (auto-fill demo)</button>
-     <label>Name *</label><input id="p_name"><label>Age *</label><input id="p_age" type="number">
-     <label>Gender</label><select id="p_gender"><option value="M">Male (M)</option><option value="F">Female (F)</option><option value="O">Other (O)</option></select>
-     <label>Mobile</label><input id="p_mobile"><label>Disease (Bimari)</label><input id="p_disease">
-     <label>Medicine Times (time only, up to 3)</label><div id="timesBox"></div>
-     <button class="btn small alt" onclick="addTime()">+ Add medicine time</button>
-     <label>Medicine End Date (kab tak)</label><input id="p_medend" type="date">
-     <label>Language</label><select id="p_lang"><option>Hindi</option><option>Bhojpuri</option><option>Magahi</option></select>
-     <label>Follow-up — days after (date + 10:00 AM auto)</label><input id="p_days" type="number" value="7" onchange="autoFu()">
-     <label>Follow-up Date & Time (editable)</label><input id="p_fu" type="datetime-local">
-     <label>Weight (optional)</label><input id="p_weight"><label>Height (optional)</label><input id="p_height">
-     <label>Address (optional)</label><input id="p_address">
-     <label>Report File Name (demo, name only)</label><input id="p_report" placeholder="blood-test.pdf">
-     <label><input type="checkbox" id="p_consent" style="width:auto"> Patient agreed to receive AI messages</label><br>
-     <div class="err" id="pErr"></div><button class="btn" onclick="savePatient()">Save Patient</button>
-   </div></div>
-   <div class="card"><h3>Patients</h3><div id="patientList">—</div></div>
- </div>
+  <!-- PATIENTS -->
+  <section id="page-patients" class="page hidden">
+    <div class="pagehead"><div><span class="eyebrow">Patients</span><h2>Patients</h2><p>Search, open a patient, send messages or start a voice call.</p></div>
+    <div><button class="btn green" onclick="showPage('addpatient')">+ Add New Patient</button>
+    <button class="btn alt" onclick="togglePatView()">Cards / Table</button></div></div>
+    <div class="glass card"><label>Search (Patient ID / Name / Mobile / Disease)</label>
+    <input id="searchBox" placeholder="RAM45M or Ramesh or Diabetes" oninput="loadPatients()"></div>
+    <div id="patientCards" class="grid g3"></div>
+    <div id="patientTableWrap" class="glass card hidden"><table><thead><tr><th>Patient ID</th><th>Name</th><th>Age</th><th>Disease</th><th>Mobile</th><th>Language</th><th>Actions</th></tr></thead><tbody id="patientTable"></tbody></table></div>
+  </section>
 
- <div id="page-messages" class="hidden"><div class="card"><h3>Message Log</h3><div id="msgLog">—</div></div></div>
- <div id="page-staff" class="hidden"><div class="card"><h3>Staff (Doctor only)</h3>
-   <label>Name</label><input id="st_name"><label>Mobile</label><input id="st_mobile">
-   <label>Role</label><select id="st_role"><option>Nurse</option><option>Doctor</option></select>
-   <button class="btn" onclick="addStaff()">Add Staff</button><div id="staffList" style="margin-top:12px">—</div></div></div>
- <div id="page-activity" class="hidden"><div class="card"><h3>Who Did What</h3><div id="actList">—</div></div></div>
+  <!-- ADD PATIENT -->
+  <section id="page-addpatient" class="page hidden">
+    <div class="pagehead"><div><span class="eyebrow">New Patient</span><h2>Add New Patient</h2><p>Fill section by section. Patient ID is made automatically.</p></div>
+    <button class="btn alt" onclick="showPage('patients')">Back to Patients</button></div>
+    <div class="glass card">
+      <div class="section-title">Slip Photo (demo auto-fill)</div>
+      <label>Slip / Prescription Photo (preview only)</label>
+      <input type="file" accept="image/*" onchange="previewSlip(event)"><img id="slipImg" class="preview hidden">
+      <button class="btn small alt" onclick="sampleSlip()">Use Sample Slip (auto-fill demo)</button>
+      <div class="section-title">Personal Details</div>
+      <div class="fgrid">
+        <div><label>Name *</label><input id="p_name"></div>
+        <div><label>Age *</label><input id="p_age" type="number"></div>
+        <div><label>Gender</label><select id="p_gender"><option value="M">Male (M)</option><option value="F">Female (F)</option><option value="O">Other (O)</option></select></div>
+        <div><label>Mobile</label><input id="p_mobile"></div>
+        <div><label>Language</label><select id="p_lang"><option>Hindi</option><option>Bhojpuri</option><option>Magahi</option></select></div>
+        <div><label>Weight (optional)</label><input id="p_weight"></div>
+        <div><label>Height (optional)</label><input id="p_height"></div>
+        <div><label>Address (optional)</label><input id="p_address"></div>
+      </div>
+      <div class="section-title">Disease &amp; Medicine</div>
+      <div class="fgrid">
+        <div><label>Disease (Bimari)</label><input id="p_disease"></div>
+        <div><label>Medicine End Date (kab tak)</label><input id="p_medend" type="date"></div>
+      </div>
+      <label>Medicine Times (time only, up to 3)</label><div id="timesBox" class="fgrid"></div>
+      <button class="btn small alt" onclick="addTime()">+ Add medicine time</button>
+      <div class="section-title">Follow-up</div>
+      <div class="fgrid">
+        <div><label>Follow-up — days after (date + 10:00 AM auto)</label><input id="p_days" type="number" value="7" onchange="autoFu()"></div>
+        <div><label>Follow-up Date &amp; Time (editable)</label><input id="p_fu" type="datetime-local"></div>
+      </div>
+      <div class="section-title">Report &amp; Consent</div>
+      <label>Report File Name (demo, name only)</label><input id="p_report" placeholder="blood-test.pdf">
+      <label><input type="checkbox" id="p_consent" style="width:auto"> Patient agreed to receive AI messages</label><br>
+      <div class="err" id="pErr"></div>
+      <button class="btn" onclick="savePatient()">Save Patient</button>
+    </div>
+  </section>
+
+  <!-- PATIENT DETAIL -->
+  <section id="page-patient" class="page hidden">
+    <button class="btn alt small" onclick="showPage('patients')">← Back to Patients</button>
+    <div class="glass card" id="patHeader" style="margin-top:12px"></div>
+    <div class="ptabs" id="patTabs"></div>
+    <div id="patTabBody"></div>
+  </section>
+
+  <!-- MESSAGES -->
+  <section id="page-messages" class="page hidden">
+    <div class="pagehead"><div><span class="eyebrow">Messages</span><h2>Messages</h2><p>Compose a message, see the full log. Real SMS only when Twilio keys are added in Settings — otherwise clearly Simulated.</p></div></div>
+    <div class="glass card"><h3>Compose Message</h3>
+      <div class="fgrid">
+        <div><label>Patient</label><select id="m_patient"></select></div>
+        <div><label>Type</label><select id="m_type" onchange="previewMsg()"><option>Medicine Reminder</option><option>Follow-up</option><option>Report Ready</option><option>Extra Test</option><option>Condition Check</option><option>Custom</option></select></div>
+      </div>
+      <label>Message Text (preview — edit if you like)</label><textarea id="m_body" rows="3"></textarea>
+      <button class="btn" onclick="composeSend()">Send Message</button>
+      <div class="ok" id="mOk"></div><div class="err" id="mErr"></div>
+    </div>
+    <div class="glass card"><h3>Message Log</h3>
+      <label>Filter by status</label><select id="m_filter" onchange="loadMsgs()"><option value="">All</option><option>Scheduled</option><option>Sent (Simulated)</option><option>Sent (Real SMS)</option><option>Failed (Real SMS)</option><option>Stopped</option></select>
+      <div style="overflow-x:auto"><table><thead><tr><th>Status</th><th>Patient</th><th>Type</th><th>Message</th><th>When</th><th>Action</th></tr></thead><tbody id="msgLog"></tbody></table></div>
+    </div>
+  </section>
+
+  <!-- CALLS -->
+  <section id="page-calls" class="page hidden">
+    <div class="pagehead"><div><span class="eyebrow">Voice Calls</span><h2>Voice Calls</h2><p>Browser voice-call test: the AI speaks in Hindi, the patient answers by mic or typing.</p></div></div>
+    <div class="note"><b>Laptop Voice Call Test</b> — this call runs in your browser for testing. Real phone calls to patients need a calling provider (Twilio/Exotel) — add keys in Settings. Use <b>Chrome</b> and allow microphone for voice answers; typing always works.</div>
+    <div class="glass card"><h3>Start a Call</h3>
+      <div class="fgrid">
+        <div><label>Patient</label><select id="c_patient"></select></div>
+        <div><label>Call Type</label><select id="c_type"><option>Medicine Reminder</option><option>Follow-up</option><option>Report Ready</option><option>Extra Test</option><option>Condition Check</option></select></div>
+      </div>
+      <button class="btn violet" onclick="startCallFromPage()">Call Patient</button>
+    </div>
+    <div class="glass card"><h3>Call Log</h3><div id="callLog">—</div></div>
+  </section>
+
+  <!-- ALERTS -->
+  <section id="page-alerts" class="page hidden">
+    <div class="pagehead"><div><span class="eyebrow">Alerts</span><h2>Red Alerts</h2><p>Only trouble shows here. Mark resolved after the doctor has seen it.</p></div></div>
+    <div id="alertPageList">—</div>
+  </section>
+
+  <!-- STAFF -->
+  <section id="page-staff" class="page hidden">
+    <div class="pagehead"><div><span class="eyebrow">Staff</span><h2>Staff</h2><p>Doctor only. Staff login by mobile + OTP — staff never needs the doctor password.</p></div></div>
+    <div class="glass card"><h3>Add Staff</h3>
+      <div class="fgrid"><div><label>Name</label><input id="st_name"></div>
+      <div><label>Mobile</label><input id="st_mobile"></div>
+      <div><label>Role</label><select id="st_role"><option>Nurse</option><option>Doctor</option></select></div></div>
+      <button class="btn" onclick="addStaff()">Add Staff</button></div>
+    <div id="staffList" class="grid g3" style="margin-top:16px"></div>
+  </section>
+
+  <!-- ACTIVITY -->
+  <section id="page-activity" class="page hidden">
+    <div class="pagehead"><div><span class="eyebrow">Activity</span><h2>Who Did What</h2><p>Every login, patient, message, call and staff change is recorded here.</p></div></div>
+    <div class="glass card"><div class="timeline" id="actList">—</div></div>
+  </section>
+
+  <!-- SETTINGS -->
+  <section id="page-settings" class="page hidden">
+    <div class="pagehead"><div><span class="eyebrow">Settings</span><h2>Settings</h2><p>Real SMS and calling provider keys. Without keys, everything stays clearly Simulated / Browser Test.</p></div></div>
+    <div class="glass card"><h3>Real SMS — Twilio</h3>
+      <div class="fgrid">
+        <div><label>Provider</label><input id="set_sms_provider" placeholder="Twilio"></div>
+        <div><label>Account SID</label><input id="set_sms_sid" placeholder="ACxxxxxxxx"></div>
+        <div><label>Auth Token</label><input id="set_sms_token" type="password" placeholder="••••••••"></div>
+        <div><label>From Number (Twilio number, with +country)</label><input id="set_sms_from" placeholder="+1xxxxxxxxxx"></div>
+      </div>
+      <button class="btn" onclick="saveSettings()">Save SMS Settings</button>
+      <div class="fgrid" style="margin-top:10px"><div><label>Test SMS — send to mobile</label><input id="test_sms_to" placeholder="98xxxxxxxx"></div></div>
+      <button class="btn alt" onclick="testSms()">Send Test SMS</button>
+      <div class="ok" id="smsOk"></div><div class="err" id="smsErr"></div>
+      <p class="muted small">When keys are saved, message sending really tries Twilio and the log shows Sent (Real SMS) or Failed (Real SMS) with the reason. Without keys the log honestly says Sent (Simulated).</p>
+    </div>
+    <div class="glass card"><h3>Real Phone Calls — Twilio / Exotel</h3>
+      <div class="fgrid">
+        <div><label>Provider</label><input id="set_call_provider" placeholder="Twilio or Exotel"></div>
+        <div><label>Account SID / API Key</label><input id="set_call_sid"></div>
+        <div><label>Auth Token</label><input id="set_call_token" type="password" placeholder="••••••••"></div>
+        <div><label>From Number (caller number)</label><input id="set_call_from" placeholder="+91xxxxxxxxxx"></div>
+      </div>
+      <button class="btn" onclick="saveSettings()">Save Calling Settings</button>
+      <button class="btn alt" onclick="testCall()">Test Connection</button>
+      <div class="ok" id="callOk"></div><div class="err" id="callErr"></div>
+      <p class="muted small">Honest note: this laptop build tests voice calls in your browser. Real phone calls to patient mobiles need a paid calling-provider account and the provider voice API — keys are saved here ready for that step.</p>
+    </div>
+  </section>
+ </main>
 </div>
-</div>
+
+<nav class="bottomnav" id="bottomNav"></nav>
+<div id="callModalRoot"></div>
+
 <script>
-let ME=null, PATIENTS=[];
+let ME=null, PATIENTS=[], PATVIEW='cards', CURPAT=null, CURTAB='overview';
+const NAV=[
+ ['dashboard','Dashboard','M3 12l9-9 9 9M5 10v10h5v-6h4v6h5V10'],
+ ['patients','Patients','M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM23 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8'],
+ ['messages','Messages','M21 11.5a8.4 8.4 0 0 1-9 8.4 8.5 8.5 0 0 1-3.8-.9L3 20l1-5.2a8.4 8.4 0 1 1 17-3.3z'],
+ ['calls','Calls','M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.13.96.36 1.9.7 2.8a2 2 0 0 1-.45 2.1L8.1 9.9a16 16 0 0 0 6 6l1.3-1.25a2 2 0 0 1 2.1-.45c.9.34 1.84.57 2.8.7A2 2 0 0 1 22 16.9z'],
+ ['alerts','Alerts','M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0zM12 9v4M12 17h.01'],
+ ['staff','Staff','M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM19 8v6M22 11h-6'],
+ ['activity','Activity','M12 8v4l3 3M12 22a10 10 0 1 1 0-20 10 10 0 0 1 0 20z'],
+ ['settings','Settings','M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06A1.7 1.7 0 0 0 15 19.4a1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09A1.7 1.7 0 0 0 9 19.4a1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1 1.51 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.7 1.7 0 0 0 19.4 9c.24.6.86 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.51 1z']
+];
 function $(id){return document.getElementById(id)}
+function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
 function err(id,msg){let e=$(id);e.textContent=msg;e.style.display=msg?'block':'none'}
+function okbox(id,msg){let e=$(id);e.textContent=msg;e.style.display=msg?'block':'none'}
+function icon(d,size){return '<svg width="'+(size||19)+'" height="'+(size||19)+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="'+d+'"/></svg>'}
+function initials(n){return (n||'?').trim().split(/\s+/).slice(0,2).map(x=>x[0].toUpperCase()).join('')}
 async function api(path,method='GET',body){
   let opt={method,headers:{'Content-Type':'application/json'}};
   if(body) opt.body=JSON.stringify(body);
@@ -502,49 +931,296 @@ function fillDoctor(){$('d_hid').value='sevaaspatal';$('d_pw').value='Seva@1234'
 function fillStaff(){$('s_mobile').value='9812345678';$('s_otp').value='1234'}
 async function doctorLogin(){try{await api('/api/login/doctor','POST',{hospital_id:$('d_hid').value,password:$('d_pw').value});enterApp()}catch(e){err('authErr',e.message)}}
 async function staffLogin(){try{await api('/api/login/staff','POST',{mobile:$('s_mobile').value,otp:$('s_otp').value});enterApp()}catch(e){err('authErr',e.message)}}
-async function register(){try{await api('/api/register','POST',{name:$('r_name').value,address:$('r_address').value,hospital_id:$('r_hid').value,mobile:$('r_mobile').value,email:$('r_email').value,password:$('r_pw').value});let o=$('authOk');o.textContent='Account created. Now login as Doctor.';o.style.display='block';showAuth('doctor')}catch(e){err('authErr',e.message)}}
-async function forgotReq(){try{let d=await api('/api/forgot/request','POST',{identifier:$('f_id').value});let o=$('authOk');o.textContent=d.message;o.style.display='block'}catch(e){err('authErr',e.message)}}
-async function forgotReset(){try{await api('/api/forgot/reset','POST',{identifier:$('f_id').value,otp:$('f_otp').value,new_password:$('f_pw').value});let o=$('authOk');o.textContent='Password changed. Login now.';o.style.display='block';showAuth('doctor')}catch(e){err('authErr',e.message)}}
-async function logout(){await api('/api/logout','POST',{});location.reload()}
+async function register(){try{await api('/api/register','POST',{name:$('r_name').value,address:$('r_address').value,hospital_id:$('r_hid').value,mobile:$('r_mobile').value,email:$('r_email').value,password:$('r_pw').value});okbox('authOk','Account created. Now login as Doctor.');showAuth('doctor')}catch(e){err('authErr',e.message)}}
+async function forgotReq(){try{let d=await api('/api/forgot/request','POST',{identifier:$('f_id').value});okbox('authOk',d.message)}catch(e){err('authErr',e.message)}}
+async function forgotReset(){try{await api('/api/forgot/reset','POST',{identifier:$('f_id').value,otp:$('f_otp').value,new_password:$('f_pw').value});okbox('authOk','Password changed. Login now.');showAuth('doctor')}catch(e){err('authErr',e.message)}}
+async function logout(){try{await api('/api/logout','POST',{})}catch(e){} location.reload()}
+function buildNav(){
+  let items=NAV.filter(n=>!(n[0]==='staff'&&ME.role!=='Doctor'));
+  $('sideNav').innerHTML=items.map(n=>'<button class="navbtn" data-nav="'+n[0]+'" onclick="showPage(\''+n[0]+'\')">'+icon(n[2])+esc(n[1])+'</button>').join('');
+  $('bottomNav').innerHTML=items.map(n=>'<button data-nav="'+n[0]+'" onclick="showPage(\''+n[0]+'\')">'+icon(n[2],20)+esc(n[1])+'</button>').join('');
+}
 async function enterApp(){
   ME=await api('/api/me');
   $('authView').classList.add('hidden');$('appView').classList.remove('hidden');
-  $('whoLine').textContent=ME.who+' ('+ME.role+')';
-  $('hospitalLine').textContent=ME.hospital.name+' · '+ME.hospital.address+' · '+ME.hospital.mobile;
-  if(ME.role!=='Doctor') $('staffBtn').style.display='none';
-  addTime();autoFu();loadDash();loadPatients();
+  buildNav();
+  $('sideWho').textContent='Logged in: '+ME.who+' ('+ME.role+')';
+  $('hospName').textContent=ME.hospital.name;
+  $('hospLine').textContent=ME.hospital.address+' · '+ME.hospital.mobile+' · ID: '+ME.hospital.hospital_id;
+  addTime();autoFu();await loadPatients();showPage('dashboard');
 }
-function showPage(p){['dash','patients','messages','staff','activity'].forEach(x=>$('page-'+x).classList.toggle('hidden',x!==p));
-  if(p==='dash')loadDash(); if(p==='patients')loadPatients(); if(p==='messages')loadMsgs(); if(p==='staff')loadStaff(); if(p==='activity')loadAct();}
-async function loadDash(){let d=await api('/api/dashboard');$('stMsg').textContent=d.messages_today;$('stFu').textContent=d.followups_today;$('stRep').textContent=d.replies_today;$('stAlert').textContent=d.alerts.length;
-  $('alertList').innerHTML=d.alerts.length?d.alerts.map(a=>'<div class="alertbox"><b>'+a.patient_id+'</b> — '+a.text+'<br><small>'+a.created_at+'</small></div>').join(''):'No alerts. All good.';
-  $('todayMsgs').innerHTML=d.todays_messages.length?d.todays_messages.map(m=>'<div><span class="badge">'+m.status+'</span> <b>'+m.patient_id+'</b> '+m.type+': '+m.body+'</div>').join(''):'No messages today.';
-  let s=await api('/api/summaries');$('summaryList').innerHTML=s.summaries.length?s.summaries.map(x=>'<div>'+x.text+' <small>'+x.created_at+'</small></div>').join(''):'No summaries yet.';}
-function toggleAdd(){$('addForm').classList.toggle('hidden')}
-function addTime(v){let box=$('timesBox');if(box.children.length>=3)return;let i=document.createElement('input');i.type='time';i.className='mtime';if(v)i.value=v;box.appendChild(i)}
-function autoFu(){let days=parseInt($('p_days').value||7);let d=new Date();d.setDate(d.getDate()+days);d.setHours(10,0,0,0);$('p_fu').value=d.toISOString().slice(0,16)}
+const PAGES=['dashboard','patients','addpatient','patient','messages','calls','alerts','staff','activity','settings'];
+function showPage(p){
+  PAGES.forEach(x=>$('page-'+x).classList.toggle('hidden',x!==p));
+  document.querySelectorAll('[data-nav]').forEach(b=>b.classList.toggle('on',b.dataset.nav===p||(p==='addpatient'&&b.dataset.nav==='patients')||(p==='patient'&&b.dataset.nav==='patients')));
+  window.scrollTo({top:0,behavior:'smooth'});
+  if(p==='dashboard')loadDash(); if(p==='patients')loadPatients(); if(p==='messages'){fillPatientSelects();loadMsgs();previewMsg();}
+  if(p==='calls'){fillPatientSelects();loadCalls();} if(p==='alerts')loadAlerts(); if(p==='staff')loadStaff();
+  if(p==='activity')loadAct(); if(p==='settings')loadSettings();
+}
+function countUp(el,val){let start=0;let t=setInterval(()=>{start+=Math.max(1,Math.ceil(val/18));if(start>=val){start=val;clearInterval(t)}el.textContent=start},28);if(val===0)el.textContent=0}
+async function loadDash(){
+  let d=await api('/api/dashboard');
+  countUp($('stPatients'),d.patients_total);countUp($('stMsg'),d.messages_today);countUp($('stReplies'),d.replies_today);
+  countUp($('stFu'),d.followups_today);countUp($('stCalls'),d.calls_today);countUp($('stAlert'),d.active_alerts);
+  $('alertList').innerHTML=d.alerts.length?d.alerts.slice(0,5).map(alertHtml).join(''):'No alerts. All good.';
+  $('todayMsgs').innerHTML=d.todays_messages.length?d.todays_messages.map(m=>'<div class="titem"><span class="badge">'+esc(m.status)+'</span> <b>'+esc(m.patient_id)+'</b> '+esc(m.type)+'<br>'+esc(m.body)+'</div>').join(''):'No messages today.';
+  let s=await api('/api/summaries');
+  $('summaryList').innerHTML=s.summaries.length?s.summaries.map(x=>'<div class="titem">'+esc(x.text)+'<br><small class="muted">'+esc(x.created_at)+'</small></div>').join(''):'No summaries yet.';
+  drawChart(d.chart||[]);
+}
+function drawChart(data){
+  let cv=$('chartCanvas');if(!cv)return;let ctx=cv.getContext('2d');ctx.clearRect(0,0,cv.width,cv.height);
+  let max=Math.max(1,...data.map(x=>x.count));let W=cv.width,H=cv.height,pad=34,bw=(W-pad*2)/Math.max(1,data.length);
+  ctx.strokeStyle='rgba(255,255,255,.14)';ctx.beginPath();ctx.moveTo(pad,10);ctx.lineTo(pad,H-30);ctx.lineTo(W-8,H-30);ctx.stroke();
+  data.forEach((x,i)=>{let h=(H-58)*(x.count/max);let gx=pad+i*bw+bw*0.2;let g=ctx.createLinearGradient(0,H-30-h,0,H-30);g.addColorStop(0,'#A855F7');g.addColorStop(.55,'#8A3BC3');g.addColorStop(1,'#2DD4BF');
+    ctx.fillStyle=g;ctx.beginPath();ctx.roundRect(gx,H-30-h,bw*0.6,h,7);ctx.fill();
+    ctx.fillStyle='#EDEDF2';ctx.font='bold 13px system-ui';ctx.textAlign='center';ctx.fillText(x.count,gx+bw*0.3,H-38-h);
+    ctx.fillStyle='#94949B';ctx.font='12px system-ui';ctx.fillText(x.day,gx+bw*0.3,H-12);});
+}
+function alertHtml(a){
+  return '<div class="alertbox"><div class="rowflex"><span class="badge red">RED ALERT</span><span class="badge grey">'+esc(a.source||'Message')+'</span><b>'+esc(a.patient_id)+'</b>'+(a.resolved?'<span class="badge green">Resolved</span>':'')+'</div><div style="margin-top:6px">'+esc(a.text)+'</div><small class="muted">'+esc(a.created_at)+'</small>'+(a.resolved?'':'<br><button class="btn small green" onclick="resolveAlert('+a.id+')">Mark Resolved</button>')+'</div>';
+}
+async function loadAlerts(){let d=await api('/api/alerts');$('alertPageList').innerHTML=d.alerts.length?d.alerts.map(alertHtml).join(''):'<div class="glass card">No alerts. All good.</div>'}
+async function resolveAlert(id){await api('/api/alerts/'+id+'/resolve','POST',{});loadAlerts();loadDash()}
+/* ---------- Patients ---------- */
+function togglePatView(){PATVIEW=PATVIEW==='cards'?'table':'cards';renderPatients()}
+async function loadPatients(){
+  let q=encodeURIComponent(($('searchBox')?$('searchBox').value:'')||'');
+  let d=await api('/api/patients?search='+q);PATIENTS=d.patients;renderPatients();fillPatientSelects();
+}
+function statusChip(s){
+  if(s.indexOf('Real')>-1&&s.indexOf('Sent')>-1)return '<span class="badge green">'+esc(s)+'</span>';
+  if(s.indexOf('Failed')>-1)return '<span class="badge red">'+esc(s)+'</span>';
+  if(s==='Scheduled')return '<span class="badge amber">'+esc(s)+'</span>';
+  if(s==='Stopped')return '<span class="badge grey">'+esc(s)+'</span>';
+  return '<span class="badge">'+esc(s)+'</span>';
+}
+function renderPatients(){
+  $('patientCards').classList.toggle('hidden',PATVIEW!=='cards');
+  $('patientTableWrap').classList.toggle('hidden',PATVIEW!=='table');
+  $('patientCards').innerHTML=PATIENTS.length?PATIENTS.map(p=>'<div class="glass pcard"><div class="rowflex"><div class="avatar">'+initials(p.name)+'</div><div><span class="serif" style="font-size:21px">'+esc(p.name)+'</span><br><span class="pid-label">'+esc(p.patient_id)+'</span> <span class="badge grey">'+esc(p.disease||'—')+'</span></div></div><p class="muted small" style="margin:12px 0">Age '+p.age+' · '+esc(p.gender)+' · '+esc(p.language)+'<br>Mobile: '+esc(p.mobile)+'<br>Medicine: '+esc((p.medicine_times||[]).join(', ')||'—')+'<br>Follow-up: '+esc((p.followup_at||'').replace('T',' '))+(p.messages_off?' <span class="badge red">Messages OFF</span>':'')+'</p><button class="btn small" onclick="openPatient('+p.id+')">Open</button><button class="btn small violet" onclick="startCallFor('+p.id+')">Call Patient</button></div>').join(''):'<div class="glass card">No patients found.</div>';
+  $('patientTable').innerHTML=PATIENTS.map(p=>'<tr><td><b>'+esc(p.patient_id)+'</b></td><td>'+esc(p.name)+'</td><td>'+p.age+'</td><td>'+esc(p.disease)+'</td><td>'+esc(p.mobile)+'</td><td>'+esc(p.language)+'</td><td><button class="btn small" onclick="openPatient('+p.id+')">Open</button><button class="btn small violet" onclick="startCallFor('+p.id+')">Call</button></td></tr>').join('');
+}
+function fillPatientSelects(){
+  let opts=PATIENTS.map(p=>'<option value="'+p.id+'">'+esc(p.patient_id)+' — '+esc(p.name)+'</option>').join('');
+  if($('m_patient'))$('m_patient').innerHTML=opts; if($('c_patient'))$('c_patient').innerHTML=opts;
+}
+function addTime(v){let box=$('timesBox');if(!box||box.children.length>=3)return;let w=document.createElement('div');let i=document.createElement('input');i.type='time';i.className='mtime';if(v)i.value=v;w.appendChild(i);box.appendChild(w)}
+function autoFu(){let el=$('p_days');if(!el)return;let days=parseInt(el.value||7);let d=new Date();d.setDate(d.getDate()+days);d.setHours(10,0,0,0);$('p_fu').value=d.toISOString().slice(0,16)}
 function previewSlip(e){let f=e.target.files[0];if(!f)return;let img=$('slipImg');img.src=URL.createObjectURL(f);img.classList.remove('hidden')}
 function sampleSlip(){$('p_name').value='Kamla Devi';$('p_age').value=55;$('p_gender').value='F';$('p_mobile').value='9876501236';$('p_disease').value='Diabetes';$('timesBox').innerHTML='';['08:00','13:00','21:00'].forEach(addTime);$('p_lang').value='Magahi';$('p_days').value=5;autoFu();$('p_consent').checked=true;alert('Sample slip filled (demo OCR). Check and edit any field, then Save.')}
 async function savePatient(){err('pErr','');try{
-  let times=[...document.querySelectorAll('.mtime')].map(x=>x.value).filter(Boolean);
+  let times=[...document.querySelectorAll('#timesBox .mtime')].map(x=>x.value).filter(Boolean);
   let d=await api('/api/patients','POST',{name:$('p_name').value,age:parseInt($('p_age').value||0),gender:$('p_gender').value,mobile:$('p_mobile').value,disease:$('p_disease').value,medicine_times:times,medicine_end:$('p_medend').value,language:$('p_lang').value,followup_days:parseInt($('p_days').value||7),followup_at:$('p_fu').value,weight:$('p_weight').value,height:$('p_height').value,address:$('p_address').value,report_name:$('p_report').value,consent:$('p_consent').checked});
-  alert('Patient saved. Patient ID: '+d.patient_id);loadPatients();loadDash();}catch(e){err('pErr',e.message)}}
-async function loadPatients(){let q=encodeURIComponent($('searchBox').value||'');let d=await api('/api/patients?search='+q);PATIENTS=d.patients;
-  $('patientList').innerHTML=PATIENTS.length?PATIENTS.map(p=>'<div class="patient"><b>'+p.patient_id+'</b> · '+p.name+', '+p.age+', '+p.gender+' · '+p.disease+'<br>Mobile: '+p.mobile+' · Language: '+p.language+' · Medicine: '+(p.medicine_times||[]).join(', ')+' · Follow-up: '+(p.followup_at||'').replace('T',' ')+(p.messages_off?' <span class="badge">Messages OFF</span>':'')+
-  '<br><button class="btn small" onclick="sendMsg('+p.id+',\'Medicine Reminder\')">Medicine Reminder</button><button class="btn small alt" onclick="sendMsg('+p.id+',\'Follow-up\')">Follow-up</button><button class="btn small alt" onclick="sendMsg('+p.id+',\'Report Ready\')">Report Ready</button><button class="btn small alt" onclick="sendMsg('+p.id+',\'Extra Test\')">Extra Test</button><button class="btn small alt" onclick="sendMsg('+p.id+',\'Condition Check\')">Condition Check</button><button class="btn small alt" onclick="customMsg('+p.id+')">Custom</button><button class="btn small alt" onclick="addReport('+p.id+')">Add Report</button><button class="btn small red" onclick="stopAll('+p.id+')">Stop All Messages</button>'+
-  '<br><input id="reply-'+p.id+'" placeholder="Patient reply simulator — try: Bukhar hai"><button class="btn small green" onclick="simulateReply('+p.id+')">Simulate Patient Reply</button></div>').join(''):'No patients found.';}
-async function sendMsg(id,type){try{await api('/api/messages/send','POST',{patient_pk:id,type});alert(type+' message sent (demo — not really sent).');loadDash()}catch(e){alert(e.message)}}
-async function customMsg(id){let t=prompt('Custom message text:');if(!t)return;try{await api('/api/messages/send','POST',{patient_pk:id,type:'Custom',body:t});alert('Custom message sent (demo).')}catch(e){alert(e.message)}}
-async function addReport(id){let n=prompt('Report file name (demo):','blood-test.pdf');if(!n)return;await api('/api/patients/'+id+'/report','POST',{report_name:n});alert('Report added. Report Ready message scheduled (demo).')}
-async function stopAll(id){if(!confirm('Stop all messages for this patient?'))return;await api('/api/patients/'+id+'/stop','POST',{});loadPatients()}
-async function simulateReply(id){let t=$('reply-'+id).value;if(!t)return;let d=await api('/api/reply/simulate','POST',{patient_pk:id,text:t});alert(d.alert?'RED ALERT created! Check Today\'s List.':'Reply saved quietly (no alert).');loadDash()}
-async function loadMsgs(){let d=await api('/api/messages');$('msgLog').innerHTML=d.messages.length?d.messages.map(m=>'<div><span class="badge">'+m.status+'</span> <b>'+m.patient_id+'</b> '+m.type+(m.automatic?' (auto)':'')+': '+m.body+' <small>'+m.created_at+'</small>'+(m.status==='Scheduled'?' <button class="btn small red" onclick="stopMsg('+m.id+')">Stop</button>':'')+'</div>').join(''):'No messages yet.'}
-async function stopMsg(id){await api('/api/messages/'+id+'/stop','POST',{});loadMsgs()}
-async function loadStaff(){let d=await api('/api/staff');$('staffList').innerHTML=d.staff.length?d.staff.map(s=>'<div class="patient"><b>'+s.name+'</b> · '+s.role+' · '+s.mobile+' · Login: '+(s.login_on?'ON':'OFF')+' <button class="btn small '+(s.login_on?'red':'green')+'" onclick="toggleStaff('+s.id+')">'+(s.login_on?'Turn OFF':'Turn ON')+'</button></div>').join(''):'No staff yet.'}
+  alert('Patient saved. Patient ID: '+d.patient_id);await loadPatients();openPatient(d.id);}catch(e){err('pErr',e.message)}}
+/* ---------- Patient detail ---------- */
+async function openPatient(id){
+  let d=await api('/api/patients/'+id);CURPAT=d;CURTAB='overview';showPage('patient');renderPatient();
+}
+function renderPatient(){
+  let p=CURPAT.patient;
+  $('patHeader').innerHTML='<div class="rowflex"><div class="avatar" style="width:72px;height:72px;font-size:26px">'+initials(p.name)+'</div><div style="flex:1"><span class="eyebrow">Patient</span><h2 class="serif" style="margin:0 0 8px;font-size:34px">'+esc(p.name)+'</h2><span class="pid-label">'+esc(p.patient_id)+'</span> <span class="badge grey">'+esc(p.disease||'—')+'</span> <span class="badge">'+esc(p.language)+'</span>'+(p.messages_off?' <span class="badge red">Messages OFF</span>':'')+'<div class="muted small" style="margin-top:6px">Age '+p.age+' · '+esc(p.gender)+' · Mobile '+esc(p.mobile)+' · Follow-up '+esc((p.followup_at||'').replace('T',' '))+'</div></div><div><button class="btn violet" onclick="startCallFor('+p.id+')">Call Patient</button><button class="btn red" onclick="stopAll('+p.id+')">Stop All Messages</button></div></div>';
+  let tabs=[['overview','Overview'],['medicine','Medicine'],['messages','Messages'],['calls','Calls'],['reports','Reports'],['edit','Edit']];
+  $('patTabs').innerHTML=tabs.map(t=>'<div class="ptab '+(CURTAB===t[0]?'on':'')+'" onclick="CURTAB=\''+t[0]+'\';renderPatient()">'+t[1]+'</div>').join('');
+  let b=$('patTabBody');
+  if(CURTAB==='overview'){
+    b.innerHTML='<div class="grid g2"><div class="glass card"><h3>Details</h3><table>'
+    +row('Patient ID',p.patient_id)+row('Age / Gender',p.age+' / '+p.gender)+row('Mobile',p.mobile)+row('Disease',p.disease)+row('Language',p.language)+row('Weight / Height',(p.weight||'—')+' / '+(p.height||'—'))+row('Address',p.address||'—')+row('Follow-up',(p.followup_at||'').replace('T',' '))+row('Added by',p.created_by||'—')+'</table></div>'
+    +'<div class="glass card"><h3>Quick Actions</h3>'
+    +['Medicine Reminder','Follow-up','Report Ready','Extra Test','Condition Check'].map(t=>'<button class="btn small alt" onclick="sendMsg('+p.id+',\''+t+'\')">'+t+'</button>').join('')
+    +'<button class="btn small alt" onclick="customMsg('+p.id+')">Custom Message</button>'
+    +'<h4>Patient Reply Simulator</h4><input id="replyBox" placeholder="Try: Bukhar hai"><button class="btn small green" onclick="simulateReply('+p.id+')">Simulate Patient Reply</button>'
+    +'<h4>Recent Summaries</h4>'+(CURPAT.summaries.length?CURPAT.summaries.slice(0,5).map(x=>'<div class="titem">'+esc(x.text)+'</div>').join(''):'None yet.')+'</div></div>'
+    +(CURPAT.alerts.length?'<div class="glass card"><h3>Alerts for this patient</h3>'+CURPAT.alerts.map(alertHtml).join('')+'</div>':'');
+  } else if(CURTAB==='medicine'){
+    b.innerHTML='<div class="glass card"><h3>Medicine Schedule</h3><p class="muted">Time only — no medicine name, as designed. Up to 3 times a day.</p><div class="grid g3">'+(p.medicine_times||[]).map((t,i)=>'<div class="stat s-teal"><b>'+esc(t)+'</b><span>Time '+(i+1)+'</span></div>').join('')+'</div><p>Medicine till (kab tak): <b>'+esc(p.medicine_end||'—')+'</b></p><button class="btn small alt" onclick="CURTAB=\'edit\';renderPatient()">Edit Medicine Times</button></div>';
+  } else if(CURTAB==='messages'){
+    b.innerHTML='<div class="glass card"><h3>Messages</h3>'+(CURPAT.messages.length?CURPAT.messages.map(m=>'<div class="titem">'+statusChip(m.status)+' <b>'+esc(m.type)+'</b>'+(m.automatic?' (auto)':'')+'<br>'+esc(m.body)+'<br><small class="muted">'+esc(m.created_at)+'</small>'+(m.status==='Scheduled'?' <button class="btn small red" onclick="stopMsg('+m.id+')">Stop</button>':'')+'</div>').join(''):'No messages yet.')+'</div>';
+  } else if(CURTAB==='calls'){
+    b.innerHTML='<div class="glass card"><h3>Voice Calls</h3><button class="btn violet" onclick="startCallFor('+p.id+')">Call Patient</button>'+(CURPAT.calls.length?CURPAT.calls.map(callHtml).join(''):'<p class="muted">No calls yet.</p>')+'</div>';
+  } else if(CURTAB==='reports'){
+    b.innerHTML='<div class="glass card"><h3>Reports</h3>'+(CURPAT.reports.length?CURPAT.reports.map(r=>'<div class="titem"><b>'+esc(r.name)+'</b> <small class="muted">'+esc(r.created_at)+' by '+esc(r.created_by||'')+'</small></div>').join(''):(p.report_name?'<div class="titem"><b>'+esc(p.report_name)+'</b></div>':'No reports yet.'))+'<h4>Add Report</h4><input id="repName" placeholder="blood-test.pdf"><button class="btn small" onclick="addReport('+p.id+')">Add Report (auto Report Ready message)</button></div>';
+  } else if(CURTAB==='edit'){
+    b.innerHTML='<div class="glass card"><h3>Edit Patient</h3><div class="fgrid">'
+    +fld('e_name','Name',p.name)+fld('e_age','Age',p.age,'number')
+    +'<div><label>Gender</label><select id="e_gender"><option value="M"'+(p.gender==='M'?' selected':'')+'>Male (M)</option><option value="F"'+(p.gender==='F'?' selected':'')+'>Female (F)</option><option value="O"'+(p.gender==='O'?' selected':'')+'>Other (O)</option></select></div>'
+    +fld('e_mobile','Mobile',p.mobile)+fld('e_disease','Disease',p.disease)
+    +'<div><label>Language</label><select id="e_lang">'+['Hindi','Bhojpuri','Magahi'].map(l=>'<option'+(p.language===l?' selected':'')+'>'+l+'</option>').join('')+'</select></div>'
+    +fld('e_medend','Medicine End Date',p.medicine_end||'','date')+fld('e_days','Follow-up Days After',p.followup_days,'number')
+    +fld('e_fu','Follow-up Date & Time',(p.followup_at||''),'datetime-local')
+    +fld('e_weight','Weight',p.weight||'')+fld('e_height','Height',p.height||'')+fld('e_address','Address',p.address||'')+fld('e_report','Report File Name',p.report_name||'')
+    +'</div><label>Medicine Times (up to 3)</label><div id="eTimes" class="fgrid">'+[0,1,2].map(i=>'<div><input type="time" class="etime" value="'+esc((p.medicine_times||[])[i]||'')+'"></div>').join('')+'</div>'
+    +'<div class="err" id="eErr"></div><button class="btn" onclick="saveEdit('+p.id+')">Save Changes</button></div>';
+  }
+}
+function row(k,v){return '<tr><td class="muted" style="width:40%">'+esc(k)+'</td><td><b>'+esc(v==null?'—':v)+'</b></td></tr>'}
+function fld(id,label,val,type){return '<div><label>'+label+'</label><input id="'+id+'" type="'+(type||'text')+'" value="'+esc(val==null?'':val)+'"></div>'}
+async function saveEdit(id){
+  try{
+    let times=[...document.querySelectorAll('.etime')].map(x=>x.value).filter(Boolean);
+    await api('/api/patients/'+id,'PUT',{name:$('e_name').value,age:parseInt($('e_age').value||0),gender:$('e_gender').value,mobile:$('e_mobile').value,disease:$('e_disease').value,medicine_times:times,medicine_end:$('e_medend').value,language:$('e_lang').value,followup_days:parseInt($('e_days').value||7),followup_at:$('e_fu').value,weight:$('e_weight').value,height:$('e_height').value,address:$('e_address').value,report_name:$('e_report').value});
+    alert('Patient updated.');openPatient(id);loadPatients();
+  }catch(e){err('eErr',e.message)}
+}
+async function sendMsg(id,type){try{let d=await api('/api/messages/send','POST',{patient_pk:id,type});alert(type+' — '+d.status+'. '+d.detail);if(CURPAT&&CURPAT.patient.id===id)openPatient(id);loadDash()}catch(e){alert(e.message)}}
+async function customMsg(id){let t=prompt('Custom message text:');if(!t)return;try{let d=await api('/api/messages/send','POST',{patient_pk:id,type:'Custom',body:t});alert('Custom message — '+d.status)}catch(e){alert(e.message)}}
+async function addReport(id){let n=($('repName')?$('repName').value:'')||prompt('Report file name (demo):','blood-test.pdf');if(!n)return;await api('/api/patients/'+id+'/report','POST',{report_name:n});alert('Report added. Report Ready message scheduled.');openPatient(id)}
+async function stopAll(id){if(!confirm('Stop all messages for this patient?'))return;await api('/api/patients/'+id+'/stop','POST',{});loadPatients();if(CURPAT&&CURPAT.patient.id===id)openPatient(id)}
+async function simulateReply(id){let t=$('replyBox').value;if(!t)return;let d=await api('/api/reply/simulate','POST',{patient_pk:id,text:t});alert(d.alert?'RED ALERT created! Check Alerts.':'Reply saved quietly (no alert).');openPatient(id);loadDash()}
+/* ---------- Messages page ---------- */
+function previewMsg(){
+  let sel=$('m_patient');if(!sel||!sel.value)return;
+  let p=PATIENTS.find(x=>x.id==sel.value);if(!p)return;
+  let first=p.name.split(' ')[0];let t=$('m_type').value;
+  let map={'Medicine Reminder':'Namaste '+first+' ji, dawai time par le lein.','Follow-up':'Namaste '+first+' ji, doctor ne aapko milne bulaya hai. Kripya hospital aayein.','Report Ready':'Namaste '+first+' ji, aapki report taiyaar hai.','Extra Test':'Namaste '+first+' ji, ek extra jaanch karwani hai. Kripya hospital aayein.','Condition Check':'Namaste '+first+' ji, ab aapki tabiyat kaisi hai? Reply karke batayein.','Custom':''};
+  if(t!=='Custom')$('m_body').value=map[t]||'';
+}
+async function composeSend(){
+  err('mErr','');okbox('mOk','');
+  try{let d=await api('/api/messages/send','POST',{patient_pk:parseInt($('m_patient').value),type:$('m_type').value,body:$('m_body').value});
+  okbox('mOk','Message saved — '+d.status+'. '+d.detail);loadMsgs();loadDash();}catch(e){err('mErr',e.message)}
+}
+async function loadMsgs(){
+  let d=await api('/api/messages');let f=$('m_filter')?$('m_filter').value:'';
+  let rows=d.messages.filter(m=>!f||m.status===f);
+  $('msgLog').innerHTML=rows.length?rows.map(m=>'<tr><td>'+statusChip(m.status)+'</td><td><b>'+esc(m.patient_id)+'</b></td><td>'+esc(m.type)+(m.automatic?' (auto)':'')+'</td><td>'+esc(m.body)+'</td><td class="small muted">'+esc(m.created_at)+'</td><td>'+(m.status==='Scheduled'?'<button class="btn small red" onclick="stopMsg('+m.id+')">Stop</button>':'')+'</td></tr>').join(''):'<tr><td colspan="6">No messages.</td></tr>';
+}
+async function stopMsg(id){await api('/api/messages/'+id+'/stop','POST',{});loadMsgs();if(CURPAT)openPatient(CURPAT.patient.id)}
+/* ---------- Calls ---------- */
+function callHtml(c){
+  let tr=[];try{tr=JSON.parse(c.transcript||'[]')}catch(e){}
+  return '<div class="titem"><span class="badge '+(c.outcome==='Alert'?'red':'green')+'">'+esc(c.outcome)+'</span> <b>'+esc(c.patient_id)+'</b> '+esc(c.type)+' · '+esc(c.channel||'Browser Test')+' · '+(c.duration_sec||0)+'s <small class="muted">'+esc(c.created_at)+'</small><br>'+esc(c.summary||'')+(tr.length?'<details style="margin-top:6px"><summary style="cursor:pointer;font-weight:700">See transcript</summary>'+tr.map(t=>'<div class="bubble '+(t.who==='AI'?'b-ai':'b-pat')+'"><b>'+esc(t.who)+':</b> '+esc(t.text)+'</div>').join('')+'</details>':'')+'</div>';
+}
+async function loadCalls(){let d=await api('/api/calls');$('callLog').innerHTML=d.calls.length?d.calls.map(callHtml).join(''):'No calls yet.'}
+function startCallFromPage(){let id=parseInt($('c_patient').value);if(!id){alert('Add a patient first.');return}startCallFor(id,$('c_type').value)}
+const CALL_SCRIPTS={
+ 'Medicine Reminder':['Kya aapne aaj ki dawai time par le li?','Dawai lene ke baad koi dikkat toh nahi hui?','Kya aapko kuch aur batana hai?'],
+ 'Follow-up':['Doctor ne aapko milne bulaya hai. Kya aap hospital aa sakte hain?','Abhi aapki tabiyat kaisi hai?','Koi dikkat ho toh batayein.'],
+ 'Report Ready':['Aapki report taiyaar hai. Kya aap hospital aakar le sakte hain?','Report ke baare mein kuch poochna hai?'],
+ 'Extra Test':['Doctor ne ek extra jaanch karwane ko kaha hai. Kya aap aa sakte hain?','Jaanch se pehle kuch poochna hai?'],
+ 'Condition Check':['Ab aapki tabiyat kaisi hai?','Bukhar ya dard toh nahi hai?','Dawai regular le rahe hain na?']
+};
+let CALL=null;
+function pickVoice(){
+  try{
+    let vs=speechSynthesis.getVoices();
+    let pref=vs.filter(v=>/hi|hindi|india/i.test(v.lang+' '+v.name));
+    let fem=pref.find(v=>/female|woman|zira|lekha|swara/i.test(v.name))||pref[0]||vs.find(v=>/female|woman/i.test(v.name))||vs[0];
+    return fem||null;
+  }catch(e){return null}
+}
+function speak(text,done){
+  let el=$('callStatus');if(el)el.textContent='AI is speaking…';
+  try{
+    speechSynthesis.cancel();
+    let u=new SpeechSynthesisUtterance(text);let v=pickVoice();if(v)u.voice=v;
+    u.lang=(v&&v.lang)?v.lang:'hi-IN';u.rate=0.9;u.pitch=1.05;
+    u.onend=()=>{if(done)done()};u.onerror=()=>{if(done)done()};
+    speechSynthesis.speak(u);
+    setTimeout(()=>{if(done&&!speechSynthesis.speaking){done();done=null}},Math.max(2500,text.length*110));
+  }catch(e){if(done)done()}
+}
+function startCallFor(id,type){
+  let p=PATIENTS.find(x=>x.id===id)||(CURPAT&&CURPAT.patient.id===id?CURPAT.patient:null);
+  if(!p){alert('Patient not loaded. Open Patients first.');return}
+  type=type||'Condition Check';
+  let first=p.name.split(' ')[0];let hosp=ME.hospital.name;
+  let qs=CALL_SCRIPTS[type]||CALL_SCRIPTS['Condition Check'];
+  let lines=['Namaste '+first+' ji, hum '+hosp+' se bol rahe hain. Aapki tabiyat ke baare mein kuch sawal poochne ke liye call kiya hai.'].concat(qs);
+  CALL={patient:p,type:type,lines:lines,idx:0,transcript:[],start:Date.now(),rec:null};
+  $('callModalRoot').innerHTML='<div class="modal-bg"><div class="modal">'
+  +'<div class="ringwrap"><div class="ring">'+initials(p.name)+'</div><h3 style="margin:14px 0 2px">'+esc(p.name)+'</h3><div class="muted">'+esc(p.mobile)+' · '+esc(p.patient_id)+'</div>'
+  +'<div class="eq"><i></i><i style="animation-delay:.15s"></i><i style="animation-delay:.3s"></i><i style="animation-delay:.45s"></i><i style="animation-delay:.6s"></i></div>'
+  +'<div id="callStatus" style="font-weight:800">Ringing…</div>'
+  +'<div class="note" style="text-align:left;margin-top:12px"><b>Laptop Voice Call Test</b> — this call runs in your browser for testing. Real phone calls to patients need a calling provider (Twilio/Exotel) — add keys in Settings.</div></div>'
+  +'<label>Call Type</label><select id="callTypeSel">'+Object.keys(CALL_SCRIPTS).map(t=>'<option'+(t===type?' selected':'')+'>'+t+'</option>').join('')+'</select>'
+  +'<div id="callTranscript" style="margin:12px 0;min-height:90px"></div>'
+  +'<label>Patient answer — speak (mic) or type here</label><input id="callReply" placeholder="Patient answer… e.g. Haan dawai le li / Bukhar hai">'
+  +'<button class="btn alt" onclick="listenReply()">Listen (Mic)</button><button class="btn" onclick="submitReply()">Send Answer</button>'
+  +'<button class="btn red" onclick="endCall()">End Call &amp; Save</button>'
+  +'<p class="muted small">Chrome + microphone permission gives voice answers (Hindi). Typing always works. The AI asks only fixed questions — no advice, no diagnosis.</p>'
+  +'</div></div>';
+  $('callTypeSel').onchange=()=>{CALL.type=$('callTypeSel').value;CALL.lines=['Namaste '+first+' ji, hum '+hosp+' se bol rahe hain. Aapki tabiyat ke baare mein kuch sawal poochne ke liye call kiya hai.'].concat(CALL_SCRIPTS[CALL.type]);CALL.idx=0;CALL.transcript=[];$('callTranscript').innerHTML='';askNext();};
+  setTimeout(askNext,1500);
+}
+function addBubble(who,text){
+  CALL.transcript.push({who:who,text:text});
+  let box=$('callTranscript');if(!box)return;
+  box.innerHTML+= '<div class="bubble '+(who==='AI'?'b-ai':'b-pat')+'"><b>'+esc(who)+':</b> '+esc(text)+'</div>';
+  box.scrollTop=box.scrollHeight;
+}
+function askNext(){
+  if(!CALL)return;
+  if(CALL.idx>=CALL.lines.length){finishSpeak();return}
+  let q=CALL.lines[CALL.idx];addBubble('AI',q);
+  speak(q,()=>{let el=$('callStatus');if(el)el.textContent='Waiting for patient answer… (mic or type)'});
+}
+function finishSpeak(){
+  let first=CALL.patient.name.split(' ')[0];
+  let close='Dhanyavaad '+first+' ji. Apna khayal rakhein. Kuch dikkat ho toh hospital call karein.';
+  addBubble('AI',close);speak(close,()=>{let el=$('callStatus');if(el)el.textContent='Call finished — press End Call & Save.'});
+}
+function submitReply(){
+  let t=$('callReply').value.trim();if(!t||!CALL)return;
+  $('callReply').value='';addBubble('Patient',t);CALL.idx++;askNext();
+}
+function listenReply(){
+  let SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+  if(!SR){alert('Voice recognition is not available in this browser. Please use Chrome, or type the answer.');return}
+  try{
+    let rec=new SR();rec.lang='hi-IN';rec.interimResults=false;rec.maxAlternatives=1;
+    let el=$('callStatus');if(el)el.textContent='Listening… speak now';
+    rec.onresult=(e)=>{let t=e.results[0][0].transcript;$('callReply').value=t;submitReply()};
+    rec.onerror=()=>{if(el)el.textContent='Mic could not hear. Type the answer instead.'};
+    rec.start();CALL.rec=rec;
+  }catch(e){alert('Mic could not start. Type the answer instead.')}
+}
+async function endCall(){
+  if(!CALL)return;
+  try{speechSynthesis.cancel()}catch(e){}
+  if(CALL.rec){try{CALL.rec.stop()}catch(e){}}
+  let dur=Math.round((Date.now()-CALL.start)/1000);
+  let payload={patient_pk:CALL.patient.id,type:CALL.type,transcript:CALL.transcript,duration_sec:dur,channel:'Browser Test'};
+  let pid=CALL.patient.id;CALL=null;
+  try{
+    let d=await api('/api/calls','POST',payload);
+    $('callModalRoot').innerHTML='';
+    alert(d.alert?'Call saved. RED ALERT created — check Alerts.\n\nSummary: '+d.summary:'Call saved.\n\nSummary: '+d.summary);
+    loadCalls();loadDash();if(CURPAT&&CURPAT.patient.id===pid)openPatient(pid);
+  }catch(e){alert(e.message)}
+}
+/* ---------- Staff / Activity / Settings ---------- */
+async function loadStaff(){
+  if(ME.role!=='Doctor')return;
+  let d=await api('/api/staff');
+  $('staffList').innerHTML=d.staff.length?d.staff.map(s=>'<div class="glass pcard"><div class="rowflex"><div class="avatar">'+initials(s.name)+'</div><div><b>'+esc(s.name)+'</b><br><span class="badge">'+esc(s.role)+'</span> <span class="badge '+(s.login_on?'green':'red')+'">Login '+(s.login_on?'ON':'OFF')+'</span></div></div><p class="muted small">Mobile: '+esc(s.mobile)+'</p><button class="btn small '+(s.login_on?'red':'green')+'" onclick="toggleStaff('+s.id+')">'+(s.login_on?'Turn Login OFF':'Turn Login ON')+'</button></div>').join(''):'<div class="glass card">No staff yet.</div>';
+}
 async function addStaff(){await api('/api/staff','POST',{name:$('st_name').value,mobile:$('st_mobile').value,role:$('st_role').value});loadStaff()}
 async function toggleStaff(id){await api('/api/staff/'+id+'/toggle','POST',{});loadStaff()}
-async function loadAct(){let d=await api('/api/activity');$('actList').innerHTML=d.activity.length?d.activity.map(a=>'<div><b>'+a.who+'</b> — '+a.what+' <small>'+a.created_at+'</small></div>').join(''):'No activity yet.'}
+async function loadAct(){let d=await api('/api/activity');$('actList').innerHTML=d.activity.length?d.activity.map(a=>'<div class="titem"><b>'+esc(a.who)+'</b> — '+esc(a.what)+'<br><small class="muted">'+esc(a.created_at)+'</small></div>').join(''):'No activity yet.'}
+async function loadSettings(){
+  let d=await api('/api/settings');let s=d.settings||{};
+  ['sms_provider','sms_sid','sms_token','sms_from','call_provider','call_sid','call_token','call_from'].forEach(k=>{let el=$('set_'+k);if(el&&s[k])el.value=s[k]});
+}
+async function saveSettings(){
+  let body={};['sms_provider','sms_sid','sms_token','sms_from','call_provider','call_sid','call_token','call_from'].forEach(k=>{body[k]=$('set_'+k).value});
+  await api('/api/settings','POST',body);okbox('smsOk','Settings saved.');okbox('callOk','Settings saved.');loadSettings();
+}
+async function testSms(){
+  err('smsErr','');okbox('smsOk','');
+  let d=await api('/api/settings/test-sms','POST',{to:$('test_sms_to').value});
+  if(d.ok)okbox('smsOk',d.message);else err('smsErr',d.message);
+}
+async function testCall(){
+  err('callErr','');okbox('callOk','');
+  let d=await api('/api/settings/test-call','POST',{});
+  if(d.ok)okbox('callOk',d.message);else err('callErr',d.message);
+}
+const TAGLINES=['Medicine reminders, without the phone tag.','Follow-ups that never slip.','Reports, announced the moment they are ready.','A calm voice call, in their own language.'];
+let _ti=0;setInterval(()=>{let el=$('tagline');if(!el||$('authView').classList.contains('hidden'))return;el.classList.add('out');setTimeout(()=>{_ti=(_ti+1)%TAGLINES.length;el.textContent=TAGLINES[_ti];el.classList.remove('out')},560)},4200);
 (async()=>{try{await api('/api/me');enterApp()}catch(e){}})();
+if(window.speechSynthesis){speechSynthesis.getVoices();speechSynthesis.onvoiceschanged=()=>speechSynthesis.getVoices();}
 </script></body></html>
 """
 
@@ -552,7 +1228,7 @@ def main():
     init_db()
     server = ThreadingHTTPServer((HOST, PORT), Handler)
     url = f"http://{HOST}:{PORT}"
-    print(f"Voice AI Care Demo running at {url}")
+    print(f"Voice AI Care v2 running at {url}")
     print("Press Ctrl+C to stop.")
     def open_browser():
         try: webbrowser.open(url)
