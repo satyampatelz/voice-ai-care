@@ -935,6 +935,9 @@ details summary{color:#C084FC}
 @media(max-width:640px){#statGrid{grid-template-columns:repeat(2,1fr)}}
 .hero-card{padding:30px 36px}
 .hero-card h3{background:none;-webkit-background-clip:border-box;background-clip:border-box;-webkit-text-fill-color:#FFFFFF;color:#FFFFFF}
+.side{display:none!important}
+.menu-div{height:1px;background:var(--line2);margin:8px 4px}
+.menu-who{padding:6px 14px 2px;font-size:12.5px;color:var(--muted)}
 .navmenu{position:absolute;top:calc(100% + 6px);left:0;z-index:300;min-width:260px;background:rgba(13,13,17,.98);border:1px solid var(--line2);border-radius:18px;padding:10px;box-shadow:0 30px 60px -12px rgba(0,0,0,.75);display:grid;gap:2px}
 .navmenu.hidden{display:none}
 .navmenu button{display:flex;align-items:center;gap:12px;width:100%;text-align:left;background:transparent;border:0;border-radius:12px;padding:12px 14px;color:var(--ink);font:600 13px var(--sans);letter-spacing:.08em;text-transform:uppercase;cursor:pointer}
@@ -1284,7 +1287,7 @@ async function logout(){try{await api('/api/logout','POST',{})}catch(e){} locati
 function buildNav(){
   let items=NAV.filter(n=>!(n[0]==='staff'&&ME.role!=='Doctor'));
   $('sideNav').innerHTML=items.map(n=>'<button class="navbtn" data-nav="'+n[0]+'" onclick="showPage(\''+n[0]+'\')">'+icon(n[2])+esc(n[1])+(n[0]==='alerts'?'<span class="navbadge hidden" id="alertBadge">0</span>':'')+'</button>').join('');
-  let nm=$('navMenu');if(nm)nm.innerHTML=items.map(n=>'<button onclick="showPage(\''+n[0]+'\')">'+icon(n[2])+esc(n[1])+'</button>').join('');
+  let nm=$('navMenu');if(nm)nm.innerHTML=items.map(n=>'<button onclick="showPage(\''+n[0]+'\')">'+icon(n[2])+esc(n[1])+'</button>').join('')+'<div class="menu-div"></div><div class="menu-who" id="menuWho"></div><button onclick="installApp()">'+icon('M12 3v12m0 0 4-4m-4 4-4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2')+'Install App</button><button onclick="logout()">'+icon('M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9')+'Logout</button>';
   $('bottomNav').innerHTML=items.map(n=>'<button data-nav="'+n[0]+'" onclick="showPage(\''+n[0]+'\')">'+icon(n[2],20)+esc(n[1])+'</button>').join('');
 }
 function updateAlertBadge(n){let b=$('alertBadge');if(!b)return;b.textContent=n;b.classList.toggle('hidden',!n)}
@@ -1294,6 +1297,7 @@ async function enterApp(){
   buildNav();
   try{let st=await api('/api/settings');if(st.settings&&st.settings.hospital_logo)applyLogo(st.settings.hospital_logo)}catch(e){}
   $('sideWho').textContent='Logged in: '+ME.who+' ('+ME.role+')';
+  let mw=$('menuWho');if(mw)mw.textContent='Logged in: '+ME.who+' ('+ME.role+')';
   $('hospName').textContent=ME.hospital.name;
   $('hospLine').textContent=ME.hospital.address+' · '+ME.hospital.mobile+' · ID: '+ME.hospital.hospital_id;
   addTime();autoFu();await loadPatients();
