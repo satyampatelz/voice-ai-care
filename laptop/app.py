@@ -934,7 +934,7 @@ details summary{color:#C084FC}
 @media(max-width:1500px){#statGrid{grid-template-columns:repeat(3,1fr)}}
 @media(max-width:640px){#statGrid{grid-template-columns:repeat(2,1fr)}}
 .hero-card{padding:30px 36px}
-.hero-card h3{background:none;-webkit-text-fill-color:#FFFFFF;color:#FFFFFF}
+.hero-card h3{background:none;-webkit-background-clip:border-box;background-clip:border-box;-webkit-text-fill-color:#FFFFFF;color:#FFFFFF}
 .hero-card h3{font-size:clamp(28px,2.6vw,38px)}
 .authhero{padding:44px 56px;gap:30px}
 .authhero h1{font-size:clamp(32px,3.6vw,54px)}
