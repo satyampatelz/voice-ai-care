@@ -899,6 +899,12 @@ body.menu-open .menushade{opacity:1;pointer-events:auto}
  body.menu-open .shell{padding-left:272px}
  body.menu-open .menushade{opacity:0;pointer-events:none}
 }
+
+/* ===== Hospital naam upar FIXED — menu usko kabhi overlap nahi karta ===== */
+.tophead{position:fixed;top:0;left:0;right:0;z-index:130;margin:0;padding:16px clamp(24px,5vw,72px) 14px;background:linear-gradient(180deg,rgba(5,7,16,.95),rgba(5,7,16,.85) 65%,rgba(5,7,16,0));pointer-events:none}
+.main{padding-top:112px}
+.side{top:82px;height:calc(100% - 82px)}
+@media(max-width:900px){.main{padding-top:98px}}
 </style></head><body>
 <div class="blob b1"></div><div class="blob b2"></div><div class="blob b3"></div><div class="blob b4"></div>
 
