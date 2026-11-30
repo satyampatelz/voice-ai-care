@@ -1,15 +1,15 @@
-# Voice AI Care — Demo
+# Voice AI Care
 
-Patient care coordination for small hospitals and clinics in Bharat. Staff add a patient from a prescription photo, and the system automatically sends medicine reminders, follow-up messages, report-ready messages and extra-test messages on SMS + WhatsApp. The nurse only sees an alert when something is wrong — a helper, not a burden.
+Patient care coordination for small hospitals and clinics in Bharat. Staff add a patient, and the system schedules medicine reminders, follow-up messages, report-ready messages and extra-test messages. The nurse only sees an alert when something is wrong — a helper, not a burden.
 
-> **Demo status:** This is a working demo. Messages are simulated (nothing is really sent on SMS/WhatsApp yet). Voice calling is designed but not enabled yet — the current version is message-only.
+> **Status — which version is current:** The **laptop version** in [`laptop/`](laptop/) is the main, current version. It has the messages above, a Hindi voice-call test that runs in the browser (final picked female voice, fixed questions only), staff logins created by the doctor, test-result uploads, and **real SMS via Twilio** when you add your keys in Settings — without keys, messages are honestly marked **Simulated**, never faked. Real phone calls to patients' mobiles and real WhatsApp sending are not connected yet. The **web demo** (client/server in this repo) is the older message-only version; everything in it is simulated.
 
-## Demo login
+## Demo login (web demo only)
 
 - **Doctor Login:** Hospital ID `sevaaspatal`, Password `Seva@1234` (also shown on the login screen with a one-tap fill button)
 - **Staff Login:** Mobile `9812345678` (Nurse Sunita), OTP `1234`
 
-Four sample patients are seeded so testing can start immediately.
+Four sample patients are seeded in the web demo so testing can start immediately. The laptop version starts completely clean — you create your own hospital account, staff and patients (see [`laptop/README.md`](laptop/README.md)).
 
 ## ▶ Run on your laptop (Windows)
 
@@ -25,7 +25,9 @@ A standalone laptop version is in the [`laptop/`](laptop/) folder — pure Pytho
 
 Your data is saved in `laptop\voicecare.db` (created on first run). Delete it to start fresh. Full laptop guide: [`laptop/README.md`](laptop/README.md).
 
-## What works
+## What works (web demo)
+
+The laptop version does all of this and more — see [`laptop/README.md`](laptop/README.md) for its full list.
 
 - Two logins: Doctor (Hospital ID + password) and Staff (mobile + OTP). Staff never needs the doctor's password.
 - Create Account with mobile/email OTP checks and a strong-password rule, plus Forgot Password by OTP.
