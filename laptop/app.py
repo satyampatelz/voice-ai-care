@@ -398,25 +398,9 @@ class Handler(BaseHTTPRequestHandler):
                 if body.get("report_name"):
                     conn.execute("INSERT INTO reports(hospital_pk,patient_pk,patient_id,name,created_by,created_at) VALUES(?,?,?,?,?,?)",
                                  (hid,ppk,pid,body.get("report_name"),who,now_iso()))
-                if times:
-                    # First reminder goes at the NEXT medicine time (today if
-                    # that time is still ahead, otherwise tomorrow) — never
-                    # at the moment the patient is added.
-                    _now = datetime.now()
-                    _cands = []
-                    for _t in times:
-                        try:
-                            _h, _m = (int(x) for x in str(_t).split(":")[:2])
-                        except Exception:
-                            continue
-                        _dt = _now.replace(hour=_h, minute=_m, second=0, microsecond=0)
-                        if _dt <= _now:
-                            _dt += timedelta(days=1)
-                        _cands.append(_dt)
-                    _sched = min(_cands).isoformat(timespec="seconds") if _cands else now_iso()
-                    conn.execute("""INSERT INTO messages(hospital_pk,patient_pk,patient_id,type,body,status,automatic,scheduled_at,created_by,created_at)
-                      VALUES(?,?,?,?,?,'Scheduled',1,?,'System',?)""",
-                      (hid,ppk,pid,"Medicine Reminder",f"Namaste {name.split()[0]} ji, {body.get('disease','')} ki dawai time par le lein. - {(conn.execute('SELECT name FROM hospitals WHERE id=?',(hid,)).fetchone() or {'name':'Your Hospital'})['name']}",_sched,now_iso()))
+                conn.execute("""INSERT INTO messages(hospital_pk,patient_pk,patient_id,type,body,status,automatic,scheduled_at,created_by,created_at)
+                  VALUES(?,?,?,?,?,'Scheduled',1,?,'System',?)""",
+                  (hid,ppk,pid,"Medicine Reminder",f"Namaste {name.split()[0]} ji, {body.get('disease','')} ki dawai time par le lein. - {(conn.execute('SELECT name FROM hospitals WHERE id=?',(hid,)).fetchone() or {'name':'Your Hospital'})['name']}",now_iso(),now_iso()))
                 log_activity(conn,hid,who,f"Added patient {name} ({pid})"); conn.commit()
                 return self.send_json({"ok":True,"patient_id":pid,"id":ppk})
             m = re.match(r"/api/patients/(\d+)/(stop|report)$", path)
@@ -1548,7 +1532,7 @@ if(window.speechSynthesis){speechSynthesis.getVoices();speechSynthesis.onvoicesc
 def main():
     init_db()
     server = ThreadingHTTPServer((HOST, PORT), Handler)
-    url = f"http://{HOST}:{PORT}"
+    url = f"http://127.0.0.1:{PORT}"
     print(f"Voice AI Care running at http://127.0.0.1:{PORT}", flush=True)
     try:
         import socket as _s
