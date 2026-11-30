@@ -965,7 +965,7 @@ body.menu-open .menushade{opacity:1;pointer-events:auto}
 <div id="appView" class="shell hidden">
  <aside class="side">
   <div class="brand"><div class="logo-badge"><svg width="26" height="26" viewBox="0 0 24 24" fill="none"><path d="M12 21s-7.5-4.9-9.7-9.2C.7 8.6 2.6 5 6.1 5c2 0 3.4 1.1 4.2 2.4l1.7 2.6 1.7-2.6C14.5 6.1 15.9 5 17.9 5c3.5 0 5.4 3.6 3.8 6.8C19.5 16.1 12 21 12 21z" fill="#fff"/><path d="M4 12h4l2-4 3 7 2-3h5" stroke="#0f766e" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
-  <div><h2>Voice AI Care</h2><small>Care, on time</small></div></div>
+  <div><h2 id="brandName">Voice AI Care</h2><small>Voice AI Care</small></div></div>
   <div id="sideNav"></div>
   <div class="spacer"></div>
   <div class="who" id="sideWho"></div>
@@ -1218,6 +1218,7 @@ async function enterApp(){
   buildNav();
   $('sideWho').textContent='Logged in: '+ME.who+' ('+ME.role+')';
   $('hospName').textContent=ME.hospital.name;
+  let bn=$('brandName');if(bn)bn.textContent=ME.hospital.name;
   $('hospLine').textContent=ME.hospital.address+' · '+ME.hospital.mobile+' · ID: '+ME.hospital.hospital_id;
   addTime();autoFu();await loadPatients();
   let qp=new URLSearchParams(location.search).get('patient');
