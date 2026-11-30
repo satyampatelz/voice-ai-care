@@ -1,5 +1,12 @@
 # Voice AI Care
 
+## What's new in v4
+
+- **Bigger, wider pages** — layout now uses up to 1760px with roomier padding and bigger dashboard numbers; nothing is cut off on the right side any more (overflow fixes across the app shell, patient split view and grids).
+- **Flowing colour background** — a light WebGL background (violet → teal on near-black) flows slowly behind every page, Comn-Studio style. It renders at reduced resolution, pauses when the tab is hidden, respects "reduce motion", and falls back to the old colour blobs if WebGL is unavailable.
+- **Clickable dashboard strip** — the moving text under the hospital name is now clickable (Medicine Reminders → Messages, Follow-up Care → Patients, Report/Red Alerts → Alerts, Voice Calls → Calls) and pauses when you hover it.
+- **Create Account feedback** — after creating an account you now see a clear green "Account created successfully!" message right at the form, the form clears, your Hospital ID is filled into Doctor Login automatically and the password box is focused. Errors scroll into view too.
+
 Patient care messages **and voice calls** for small hospitals and clinics. Staff add a patient, and the system sends medicine reminders, follow-up messages, report-ready messages and extra-test messages — plus Hindi voice calls that ask fixed questions. The nurse only sees a red alert when something is wrong — a helper, not a burden.
 
 ## Design v3 (big premium editorial upgrade)

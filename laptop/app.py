@@ -655,8 +655,8 @@ a{color:var(--teal)}
 .silk::before{content:"";position:absolute;z-index:0;width:72%;height:62%;left:6%;top:16%;background:radial-gradient(closest-side,rgba(168,85,247,.34),rgba(45,212,191,.16) 55%,transparent 76%);filter:blur(32px);pointer-events:none;animation:glowDrift 16s ease-in-out infinite;will-change:transform,opacity}
 .authhero>*,.hero-card>*{position:relative;z-index:1}
 /* ---------- Auth ---------- */
-.authwrap{position:relative;z-index:2;max-width:1500px;margin:0 auto;padding:0 0 88px}
-.authsplit{display:grid;grid-template-columns:1.08fr .92fr;min-height:100vh}
+.authwrap{position:relative;z-index:2;max-width:1760px;margin:0 auto;padding:0 28px 88px}
+.authsplit{display:grid;grid-template-columns:minmax(0,1.08fr) minmax(0,.92fr);min-height:100vh}
 .authhero{padding:88px 72px;display:flex;flex-direction:column;justify-content:space-between;gap:56px}
 .authhero .brandline{display:flex;align-items:center;gap:16px}
 .logo-badge{width:56px;height:56px;border-radius:16px;background:linear-gradient(145deg,var(--violet),var(--teal2));display:grid;place-items:center;border:1px solid rgba(255,255,255,.18);flex:0 0 auto;animation:badgeFloat 5s ease-in-out infinite;will-change:transform,box-shadow}
@@ -694,7 +694,7 @@ a{color:var(--teal)}
 .createbox .cgrid{display:grid;grid-template-columns:1fr 1fr;gap:2px 18px}
 .hero{text-align:left;padding:0}
 /* ---------- App shell ---------- */
-.shell{position:relative;z-index:2;display:grid;grid-template-columns:264px 1fr;min-height:100vh}
+.shell{position:relative;z-index:2;display:grid;grid-template-columns:264px minmax(0,1fr);min-height:100vh}
 .side{position:sticky;top:0;height:100vh;padding:34px 22px;background:#08080A;border-right:1px solid var(--line);display:flex;flex-direction:column;gap:4px}
 .side .brand{display:flex;gap:14px;align-items:center;padding:2px 8px 28px;border-bottom:1px solid var(--line);margin-bottom:22px}
 .side .brand .logo-badge{width:44px;height:44px;border-radius:12px}
@@ -707,7 +707,12 @@ a{color:var(--teal)}
 .navbtn.on{color:#C084FC;border-left-color:var(--violet);background:linear-gradient(90deg,rgba(138,59,195,.18),rgba(45,212,191,.04) 70%,transparent);padding-left:22px}
 .side .spacer{flex:1}
 .side .who{font-size:12px;color:var(--muted);padding:16px 10px 8px;border-top:1px solid var(--line);line-height:1.6}
-.main{padding:64px clamp(24px,5vw,72px) 120px;max-width:1500px;width:100%;margin:0 auto}
+.main{padding:72px clamp(32px,5vw,96px) 120px;max-width:1760px;width:100%;margin:0 auto;min-width:0}
+.grid>*{min-width:0}
+.card,.glass,.stat,.titem{overflow-wrap:break-word}
+#bgCanvas{position:fixed;inset:0;width:100%;height:100%;z-index:0;pointer-events:none;opacity:0;transition:opacity 1.6s ease}
+body.webgl-on #bgCanvas{opacity:.62}
+body.webgl-on .blob{display:none}
 .page{animation:pageIn .6s cubic-bezier(.22,.61,.36,1) both}
 .hidden{display:none!important}
 @keyframes pageIn{from{opacity:0;transform:translateY(16px)}to{opacity:1;transform:none}}
@@ -718,8 +723,11 @@ a{color:var(--teal)}
 .hero-card h3{margin:0 0 10px;font-size:clamp(32px,3.2vw,44px);font-weight:450;letter-spacing:-.015em;position:relative;z-index:1;animation:heroReveal 1s .1s cubic-bezier(.22,.61,.36,1) both}
 .pagehead{animation:fadeRise .65s cubic-bezier(.22,.61,.36,1) both}
 .hero-card p{margin:4px 0;color:#C9C9D1;position:relative;z-index:1}
-.marquee{overflow:hidden;border-top:1px solid var(--line);border-bottom:1px solid var(--line);margin:28px 0 6px;padding:13px 0;white-space:nowrap}
+.marquee{overflow:hidden;border-top:1px solid var(--line);border-bottom:1px solid var(--line);margin:28px 0 6px;padding:13px 0;white-space:nowrap;max-width:100%}
 .marquee-track{display:inline-block;animation:marq 30s linear infinite;font-size:11px;letter-spacing:.32em;text-transform:uppercase;color:var(--faint)}
+.marquee:hover .marquee-track{animation-play-state:paused}
+.mq-item{background:none;border:0;color:inherit;font:inherit;letter-spacing:inherit;text-transform:inherit;cursor:pointer;padding:4px 8px;border-radius:8px;transition:color .25s,background .25s}
+.mq-item:hover{color:#C084FC;background:rgba(168,85,247,.14)}
 @keyframes marq{from{transform:translateX(0)}to{transform:translateX(-50%)}}
 .grid{display:grid;gap:28px}
 .g4{grid-template-columns:repeat(auto-fit,minmax(205px,1fr))}
@@ -730,7 +738,9 @@ a{color:var(--teal)}
 .stat:hover{border-color:rgba(168,85,247,.55);transform:translateY(-5px);box-shadow:0 18px 40px rgba(0,0,0,.45),0 0 0 1px rgba(168,85,247,.25)}
 .grid>.stat:nth-child(1){animation-delay:.05s}.grid>.stat:nth-child(2){animation-delay:.13s}.grid>.stat:nth-child(3){animation-delay:.21s}.grid>.stat:nth-child(4){animation-delay:.29s}.grid>.stat:nth-child(5){animation-delay:.37s}.grid>.stat:nth-child(6){animation-delay:.45s}
 .stat-num{position:absolute;top:18px;right:24px;font-size:62px;font-weight:300;color:rgba(255,255,255,.10);line-height:1;font-family:var(--sans)}
-.stat b{font-size:46px;display:block;line-height:1.05;font-weight:400;position:relative;z-index:1}
+.stat b{font-size:54px;display:block;line-height:1.05;font-weight:400;position:relative;z-index:1}
+.stat::after{content:"";position:absolute;top:0;left:32px;right:32px;height:2px;border-radius:2px;background:linear-gradient(90deg,var(--violet2),var(--teal));opacity:.75}
+.glass{background:linear-gradient(180deg,rgba(255,255,255,.04),rgba(255,255,255,0) 46%),var(--panel)}
 .stat span{font-size:11px;letter-spacing:.18em;text-transform:uppercase;color:var(--muted);font-weight:650;position:relative;z-index:1;margin-top:8px}
 .s-teal b{color:var(--teal)} .s-blue b{color:#93C5FD} .s-orange b{color:var(--amber)} .s-pink b{color:var(--red)} .s-violet b{color:#C084FC} .s-cyan b{color:#67E8F9}
 .card{padding:40px;margin:28px 0;border-radius:22px;box-shadow:inset 0 1px 0 rgba(255,255,255,.06)}
@@ -806,7 +816,7 @@ tr:hover td{background:rgba(138,59,195,.05)}
 @keyframes eq{0%,100%{height:9px}50%{height:32px}}
 .bottomnav{display:none}
 /* ---------- Patients split view ---------- */
-.split{display:grid;grid-template-columns:minmax(300px,38%) 1fr;gap:24px;align-items:start}
+.split{display:grid;grid-template-columns:minmax(280px,36%) minmax(0,1fr);gap:28px;align-items:start}
 .plist-panel{position:sticky;top:24px;max-height:calc(100vh - 48px);display:flex;flex-direction:column;padding:24px;border-radius:20px}
 .plist-scroll{overflow-y:auto;margin:6px -6px 0;padding:2px 6px 6px;min-height:120px}
 .prow{display:flex;gap:13px;align-items:center;width:100%;text-align:left;background:transparent;border:1px solid transparent;border-radius:16px;padding:13px 13px;cursor:pointer;color:var(--ink);font-family:var(--sans);transition:border-color .3s,background .3s,transform .3s;min-height:64px}
@@ -871,6 +881,7 @@ details summary{color:#C084FC}
  *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}
 }
 </style></head><body>
+<canvas id="bgCanvas" aria-hidden="true"></canvas>
 <div class="blob b1"></div><div class="blob b2"></div><div class="blob b3"></div><div class="blob b4"></div>
 
 <!-- ================= AUTH ================= -->
@@ -936,7 +947,8 @@ details summary{color:#C084FC}
      <div><label>Password</label><input id="r_pw" type="password"></div>
     </div>
     <p class="muted small" style="margin:6px 0 0">Password must have 2 capital letters, 2 small letters, 2 numbers and 2 special characters (like @ # $)</p>
-    <button class="btn" onclick="register()">Create Account</button>
+    <button class="btn" id="regBtn" onclick="register()">Create Account</button>
+    <div class="ok" id="regOk" style="font-size:15.5px"></div>
    </div>
   </div>
    </div>
@@ -961,7 +973,7 @@ details summary{color:#C084FC}
   <!-- DASHBOARD -->
   <section id="page-dashboard" class="page">
     <div class="hero-card silk"><span class="eyebrow violet" style="position:relative;z-index:1">Dashboard · Today</span><h3 id="hospName">Hospital</h3><p id="hospLine"></p><p class="small" style="opacity:.9">Today at a glance — messages, calls, follow-ups and alerts.</p></div>
-    <div class="marquee"><div class="marquee-track">Medicine Reminders &nbsp;·&nbsp; Follow-up Care &nbsp;·&nbsp; Report Alerts &nbsp;·&nbsp; Voice Calls &nbsp;·&nbsp; Red Alerts Only When Needed &nbsp;·&nbsp; Medicine Reminders &nbsp;·&nbsp; Follow-up Care &nbsp;·&nbsp; Report Alerts &nbsp;·&nbsp; Voice Calls &nbsp;·&nbsp; Red Alerts Only When Needed &nbsp;·&nbsp;</div></div>
+    <div class="marquee"><div class="marquee-track"><button class="mq-item" onclick="showPage('messages')">Medicine Reminders</button> · <button class="mq-item" onclick="showPage('patients')">Follow-up Care</button> · <button class="mq-item" onclick="showPage('alerts')">Report Alerts</button> · <button class="mq-item" onclick="showPage('calls')">Voice Calls</button> · <button class="mq-item" onclick="showPage('alerts')">Red Alerts Only When Needed</button> · <button class="mq-item" onclick="showPage('messages')">Medicine Reminders</button> · <button class="mq-item" onclick="showPage('patients')">Follow-up Care</button> · <button class="mq-item" onclick="showPage('alerts')">Report Alerts</button> · <button class="mq-item" onclick="showPage('calls')">Voice Calls</button> · <button class="mq-item" onclick="showPage('alerts')">Red Alerts Only When Needed</button> · </div></div>
     <div class="grid g4" style="margin-top:18px">
       <div class="stat s-teal"><i class="stat-num">01</i><b id="stPatients">0</b><span>Total Patients</span></div>
       <div class="stat s-blue"><i class="stat-num">02</i><b id="stMsg">0</b><span>Messages Today</span></div>
@@ -1183,7 +1195,7 @@ function doctorPasswordError(pw){pw=pw||'';let counts=[[(pw.match(/[A-Z]/g)||[])
 async function firstRunCheck(){try{let r=await (await fetch('/api/status')).json();showAuth('doctor');if(!r.has_hospital){$('authSub').textContent='No account yet — create your hospital account below, then login here. You will add your own staff and patients after login.'}}catch(e){}}
 async function doctorLogin(){try{await api('/api/login/doctor','POST',{hospital_id:$('d_hid').value,password:$('d_pw').value});enterApp()}catch(e){err('authErr',e.message)}}
 async function staffLogin(){try{await api('/api/login/staff','POST',{staff_id:$('s_sid').value.trim(),password:$('s_pw').value});enterApp()}catch(e){err('authErr',e.message)}}
-async function register(){let pwErr=doctorPasswordError($('r_pw').value);if(pwErr){err('authErr',pwErr);return}try{await api('/api/register','POST',{name:$('r_name').value,address:$('r_address').value,hospital_id:$('r_hid').value,mobile:$('r_mobile').value,email:$('r_email').value,password:$('r_pw').value});$('authEyebrow').textContent='Welcome back';$('authTitle').textContent='Login to your hospital';$('authSub').textContent='Doctor and staff have separate logins. Staff never needs the doctor password.';okbox('authOk','Account created. Now login as Doctor.');showAuth('doctor')}catch(e){err('authErr',e.message)}}
+async function register(){let pwErr=doctorPasswordError($('r_pw').value);if(pwErr){err('authErr',pwErr);$('authErr').scrollIntoView({behavior:'smooth',block:'center'});return}let btn=$('regBtn');btn.disabled=true;btn.textContent='Creating account…';try{let hid=$('r_hid').value.trim();await api('/api/register','POST',{name:$('r_name').value,address:$('r_address').value,hospital_id:hid,mobile:$('r_mobile').value,email:$('r_email').value,password:$('r_pw').value});$('authEyebrow').textContent='Welcome back';$('authTitle').textContent='Login to your hospital';$('authSub').textContent='Doctor and staff have separate logins. Staff never needs the doctor password.';$('d_hid').value=hid;['r_name','r_address','r_hid','r_mobile','r_email','r_pw'].forEach(i=>{$(i).value=''});okbox('regOk','✓ Account created successfully! Ab upar Doctor Login me apni Hospital ID ('+hid+') aur password daal ke login karo.');okbox('authOk','✓ Account created successfully! Login as Doctor to continue.');showAuth('doctor');$('regOk').scrollIntoView({behavior:'smooth',block:'center'});setTimeout(()=>$('d_pw').focus(),450)}catch(e){err('authErr',e.message);$('authErr').scrollIntoView({behavior:'smooth',block:'center'})}finally{btn.disabled=false;btn.textContent='Create Account'}}
 async function forgotReq(){try{let d=await api('/api/forgot/request','POST',{identifier:$('f_id').value});okbox('authOk',d.message)}catch(e){err('authErr',e.message)}}
 async function forgotReset(){let pwErr=doctorPasswordError($('f_pw').value);if(pwErr){err('authErr',pwErr);return}try{await api('/api/forgot/reset','POST',{identifier:$('f_id').value,otp:$('f_otp').value,new_password:$('f_pw').value});okbox('authOk','Password changed. Login now.');showAuth('doctor')}catch(e){err('authErr',e.message)}}
 async function logout(){try{await api('/api/logout','POST',{})}catch(e){} location.reload()}
@@ -1524,6 +1536,34 @@ let _deferredInstall=null;
 window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();_deferredInstall=e;let b=$('installBtn');if(b)b.classList.remove('hidden');let h=$('installHint');if(h)h.classList.add('hidden')});
 async function installApp(){if(!_deferredInstall){alert('Install as app: browser menu → Add to Home Screen');return}_deferredInstall.prompt();try{await _deferredInstall.userChoice}catch(e){}_deferredInstall=null;let b=$('installBtn');if(b)b.classList.add('hidden')}
 if('serviceWorker' in navigator){window.addEventListener('load',()=>{navigator.serviceWorker.register('/sw.js').catch(()=>{})})}
+/* ---- Flowing colour background (WebGL, Comn-Studio style; halka version) ---- */
+(function(){
+  if(window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches)return;
+  let cv=document.getElementById('bgCanvas');if(!cv)return;
+  let gl=cv.getContext('webgl',{antialias:false,depth:false,alpha:false,powerPreference:'low-power'});
+  if(!gl)return;
+  let VS='attribute vec2 p;void main(){gl_Position=vec4(p,0.,1.);}';
+  let FS='precision highp float;uniform vec2 R;uniform float T;'
+  +'vec3 perm(vec3 x){return mod(((x*34.)+1.)*x,289.);}'
+  +'float sn(vec2 v){const vec4 C=vec4(.211324865405187,.366025403784439,-.577350269189626,.024390243902439);vec2 i=floor(v+dot(v,C.yy));vec2 x0=v-i+dot(i,C.xx);vec2 i1=(x0.x>x0.y)?vec2(1.,0.):vec2(0.,1.);vec4 x12=x0.xyxy+C.xxzz;x12.xy-=i1;i=mod(i,289.);vec3 p=perm(perm(i.y+vec3(0.,i1.y,1.))+i.x+vec3(0.,i1.x,1.));vec3 m=max(.5-vec3(dot(x0,x0),dot(x12.xy,x12.xy),dot(x12.zw,x12.zw)),0.);m=m*m;m=m*m;vec3 x=2.*fract(p*C.www)-1.;vec3 h=abs(x)-.5;vec3 ox=floor(x+.5);vec3 a0=x-ox;m*=1.79284291400159-.85373472095314*(a0*a0+h*h);vec3 g;g.x=a0.x*x0.x+h.x*x0.y;g.yz=a0.yz*x12.xz+h.yz*x12.yw;return 130.*dot(m,g);}'
+  +'void main(){vec2 st=gl_FragCoord.xy/R;st.x*=R.x/R.y;float t=T*.07;vec2 pos=st*.55;float df=sn(pos+t*.4);vec2 warp=vec2(sn(pos+df+vec2(1.7,9.2)+t*.3),sn(pos+df+vec2(8.3,2.8)-t*.25));float n=sn(pos+warp*1.3-t*.2)*.5+.5;n=pow(n,1.35);'
+  +'vec3 base=vec3(.023,.02,.045);vec3 deep=vec3(.13,.03,.30);vec3 violet=vec3(.50,.20,.85);vec3 teal=vec3(.02,.45,.42);'
+  +'vec3 col=mix(base,deep,smoothstep(.05,.45,n));col=mix(col,violet,smoothstep(.45,.75,n)*.8);col=mix(col,teal,smoothstep(.72,.97,n)*.55);'
+  +'vec2 q=gl_FragCoord.xy/R-.5;col*=1.-length(q)*.55;gl_FragColor=vec4(col,1.);}';
+  function sh(tp,src){let s=gl.createShader(tp);gl.shaderSource(s,src);gl.compileShader(s);return gl.getShaderParameter(s,gl.COMPILE_STATUS)?s:null}
+  let vs=sh(gl.VERTEX_SHADER,VS),fs=sh(gl.FRAGMENT_SHADER,FS);if(!vs||!fs)return;
+  let pr=gl.createProgram();gl.attachShader(pr,vs);gl.attachShader(pr,fs);gl.linkProgram(pr);if(!gl.getProgramParameter(pr,gl.LINK_STATUS))return;
+  gl.useProgram(pr);
+  let buf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,buf);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,1,-1,-1,1,1,1]),gl.STATIC_DRAW);
+  let loc=gl.getAttribLocation(pr,'p');gl.enableVertexAttribArray(loc);gl.vertexAttribPointer(loc,2,gl.FLOAT,false,0,0);
+  let uR=gl.getUniformLocation(pr,'R'),uT=gl.getUniformLocation(pr,'T');
+  function resize(){let s=.45;cv.width=Math.max(2,Math.floor(innerWidth*s));cv.height=Math.max(2,Math.floor(innerHeight*s));gl.viewport(0,0,cv.width,cv.height)}
+  resize();addEventListener('resize',resize);
+  document.body.classList.add('webgl-on');
+  let t0=performance.now();
+  (function loop(now){requestAnimationFrame(loop);if(document.hidden)return;gl.uniform2f(uR,cv.width,cv.height);gl.uniform1f(uT,(now-t0)/1000);gl.drawArrays(gl.TRIANGLE_STRIP,0,4)})(t0);
+})();
+
 (async()=>{try{await api('/api/me');enterApp()}catch(e){firstRunCheck()}})();
 if(window.speechSynthesis){speechSynthesis.getVoices();speechSynthesis.onvoiceschanged=()=>speechSynthesis.getVoices();}
 </script></body></html>
