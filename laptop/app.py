@@ -935,6 +935,9 @@ details summary{color:#C084FC}
 @media(max-width:640px){#statGrid{grid-template-columns:repeat(2,1fr)}}
 .hero-card{padding:30px 36px}
 .hero-card h3{background:none;-webkit-background-clip:border-box;background-clip:border-box;-webkit-text-fill-color:#FFFFFF;color:#FFFFFF}
+.burger.open span:nth-child(1){transform:none}
+.burger.open span:nth-child(2){opacity:1}
+.burger.open span:nth-child(3){transform:none}
 .hero-card h3{font-size:clamp(28px,2.6vw,38px)}
 .authhero{padding:44px 56px;gap:30px}
 .authhero h1{font-size:clamp(32px,3.6vw,54px)}
@@ -1034,7 +1037,7 @@ details summary{color:#C084FC}
  </aside>
 
  <main class="main">
-  <div class="topbar"><button class="burger open" id="navToggle" onclick="toggleNav()" aria-label="Menu kholo / band karo"><span></span><span></span><span></span></button><span class="topbar-title">Voice AI Care</span><div class="gsearch"><input id="globalSearch" placeholder="Patient khojo — naam, ID ya mobile… ( / dabao )" oninput="globalSearchGo()" onfocus="globalSearchGo()" autocomplete="off"><div id="globalResults" class="gresults hidden"></div></div><button class="themebtn" id="themeBtn" onclick="toggleTheme()" aria-label="Halka / gehra theme" title="Din wala halka theme"><svg id="themeIconSun" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M2 12h2m16 0h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg><svg id="themeIconMoon" class="hidden" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></button></div>
+  <div class="topbar"><button class="burger open" id="navToggle" onclick="toggleNav()" aria-label="Open or close menu"><span></span><span></span><span></span></button><span class="topbar-title">Voice AI Care</span><div class="gsearch"><input id="globalSearch" placeholder="Search patients — name, ID or mobile… ( press / )" oninput="globalSearchGo()" onfocus="globalSearchGo()" autocomplete="off"><div id="globalResults" class="gresults hidden"></div></div><button class="themebtn" id="themeBtn" onclick="toggleTheme()" aria-label="Light or dark theme" title="Light / dark theme"><svg id="themeIconSun" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M2 12h2m16 0h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg><svg id="themeIconMoon" class="hidden" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></button></div>
   <!-- DASHBOARD -->
   <section id="page-dashboard" class="page">
     <div class="hero-card silk"><span class="eyebrow violet" style="position:relative;z-index:1">Dashboard · Today</span><div style="display:flex;gap:18px;align-items:center;position:relative;z-index:1"><img id="heroLogo" class="hidden" alt="Hospital logo" style="width:74px;height:74px;object-fit:cover;border-radius:20px;border:2px solid rgba(255,255,255,.35);flex:0 0 auto"><div><h3 id="hospName">Hospital</h3><p id="hospLine"></p></div></div><p class="small" style="opacity:.9;position:relative;z-index:1">Today at a glance — messages, calls, follow-ups and alerts.</p><button class="btn small" style="position:relative;z-index:1" onclick="printToday()">Print Today's List</button></div>
@@ -1268,7 +1271,7 @@ function doctorPasswordError(pw){pw=pw||'';let counts=[[(pw.match(/[A-Z]/g)||[])
 async function firstRunCheck(){try{let r=await (await fetch('/api/status')).json();showAuth('doctor');if(!r.has_hospital){$('authSub').textContent='No account yet — create your hospital account below, then login here. You will add your own staff and patients after login.'}}catch(e){}}
 async function doctorLogin(){try{await api('/api/login/doctor','POST',{hospital_id:$('d_hid').value,password:$('d_pw').value});enterApp()}catch(e){err('authErr',e.message)}}
 async function staffLogin(){try{await api('/api/login/staff','POST',{staff_id:$('s_sid').value.trim(),password:$('s_pw').value});enterApp()}catch(e){err('authErr',e.message)}}
-async function register(){let pwErr=doctorPasswordError($('r_pw').value);if(pwErr){err('authErr',pwErr);$('authErr').scrollIntoView({behavior:'smooth',block:'center'});return}let btn=$('regBtn');btn.disabled=true;btn.textContent='Creating account…';try{let hid=$('r_hid').value.trim();await api('/api/register','POST',{name:$('r_name').value,address:$('r_address').value,hospital_id:hid,mobile:$('r_mobile').value,email:$('r_email').value,password:$('r_pw').value});$('authEyebrow').textContent='Welcome back';$('authTitle').textContent='Login to your hospital';$('authSub').textContent='Doctor and staff have separate logins. Staff never needs the doctor password.';$('d_hid').value=hid;['r_name','r_address','r_hid','r_mobile','r_email','r_pw'].forEach(i=>{$(i).value=''});okbox('regOk','✓ Account created successfully!');okbox('authOk','✓ Account created successfully! Ab yahi login karo — tumhari Hospital ID pehle se bhari hui hai, bas password dalo.');showAuth('doctor');setTimeout(()=>{$('authOk').scrollIntoView({behavior:'smooth',block:'center'})},80);setTimeout(()=>$('d_pw').focus(),650)}catch(e){err('authErr',e.message);$('authErr').scrollIntoView({behavior:'smooth',block:'center'})}finally{btn.disabled=false;btn.textContent='Create Account'}}
+async function register(){let pwErr=doctorPasswordError($('r_pw').value);if(pwErr){err('authErr',pwErr);$('authErr').scrollIntoView({behavior:'smooth',block:'center'});return}let btn=$('regBtn');btn.disabled=true;btn.textContent='Creating account…';try{let hid=$('r_hid').value.trim();await api('/api/register','POST',{name:$('r_name').value,address:$('r_address').value,hospital_id:hid,mobile:$('r_mobile').value,email:$('r_email').value,password:$('r_pw').value});$('authEyebrow').textContent='Welcome back';$('authTitle').textContent='Login to your hospital';$('authSub').textContent='Doctor and staff have separate logins. Staff never needs the doctor password.';$('d_hid').value=hid;['r_name','r_address','r_hid','r_mobile','r_email','r_pw'].forEach(i=>{$(i).value=''});okbox('regOk','✓ Account created successfully!');okbox('authOk','✓ Account created successfully! Now login here — your Hospital ID is already filled in, just enter your password.');showAuth('doctor');setTimeout(()=>{$('authOk').scrollIntoView({behavior:'smooth',block:'center'})},80);setTimeout(()=>$('d_pw').focus(),650)}catch(e){err('authErr',e.message);$('authErr').scrollIntoView({behavior:'smooth',block:'center'})}finally{btn.disabled=false;btn.textContent='Create Account'}}
 async function forgotReq(){try{let d=await api('/api/forgot/request','POST',{identifier:$('f_id').value});okbox('authOk',d.message)}catch(e){err('authErr',e.message)}}
 async function forgotReset(){let pwErr=doctorPasswordError($('f_pw').value);if(pwErr){err('authErr',pwErr);return}try{await api('/api/forgot/reset','POST',{identifier:$('f_id').value,otp:$('f_otp').value,new_password:$('f_pw').value});okbox('authOk','Password changed. Login now.');showAuth('doctor')}catch(e){err('authErr',e.message)}}
 async function logout(){try{await api('/api/logout','POST',{})}catch(e){} location.reload()}
@@ -1391,12 +1394,12 @@ function logoPicked(){
     let pv=$('logoPreview');pv.src=LOGO_DATA;pv.classList.remove('hidden');
     URL.revokeObjectURL(img.src);
   };
-  img.onerror=function(){err('logoErr','Ye photo nahi khuli — dusri photo try karo.')};
+  img.onerror=function(){err('logoErr','This photo could not be opened — please try another one.')};
   img.src=URL.createObjectURL(f);
 }
 async function saveLogo(){
-  if(LOGO_DATA===null){err('logoErr','Pehle photo chuno, phir Save dabao.');return}
-  try{await api('/api/settings','POST',{hospital_logo:LOGO_DATA});applyLogo(LOGO_DATA);LOGO_DATA=null;okbox('logoOk','✓ Logo save ho gaya — dashboard pe dikh raha hai.')}catch(e){err('logoErr',e.message)}
+  if(LOGO_DATA===null){err('logoErr','Choose a photo first, then press Save.');return}
+  try{await api('/api/settings','POST',{hospital_logo:LOGO_DATA});applyLogo(LOGO_DATA);LOGO_DATA=null;okbox('logoOk','✓ Logo saved — it is now showing on the dashboard.')}catch(e){err('logoErr',e.message)}
 }
 async function removeLogo(){
   try{await api('/api/settings','POST',{hospital_logo:''});LOGO_DATA=null;applyLogo('');okbox('logoOk','Logo hata diya.')}catch(e){err('logoErr',e.message)}
