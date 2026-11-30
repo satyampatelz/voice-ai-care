@@ -920,6 +920,22 @@ details summary{color:#C084FC}
 @media (prefers-reduced-motion:reduce){
  *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}
 }
+
+/* ===== V6 FIT FIX: chhoti laptop screen par sab fit, kuch kata nahi ===== */
+#statGrid{grid-template-columns:repeat(6,1fr);gap:16px}
+@media(max-width:1500px){#statGrid{grid-template-columns:repeat(3,1fr)}}
+@media(max-width:640px){#statGrid{grid-template-columns:repeat(2,1fr)}}
+.hero-card{padding:30px 36px}
+.hero-card h3{background:none;-webkit-text-fill-color:#FFFFFF;color:#FFFFFF}
+.hero-card h3{font-size:clamp(28px,2.6vw,38px)}
+.authhero{padding:44px 56px;gap:30px}
+.authhero h1{font-size:clamp(32px,3.6vw,54px)}
+.authwrap{padding-bottom:34px}
+@media(max-height:850px) and (min-width:901px){
+ .authhero{padding:24px 44px;gap:16px}
+ .authhero h1{font-size:38px;margin-bottom:14px}
+ .authside{padding-top:20px;padding-bottom:20px}
+}
 </style></head><body>
 <canvas id="bgCanvas" aria-hidden="true"></canvas>
 <div class="blob b1"></div><div class="blob b2"></div><div class="blob b3"></div><div class="blob b4"></div>
