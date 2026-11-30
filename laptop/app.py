@@ -935,6 +935,12 @@ details summary{color:#C084FC}
 @media(max-width:640px){#statGrid{grid-template-columns:repeat(2,1fr)}}
 .hero-card{padding:30px 36px}
 .hero-card h3{background:none;-webkit-background-clip:border-box;background-clip:border-box;-webkit-text-fill-color:#FFFFFF;color:#FFFFFF}
+.navmenu{position:absolute;top:calc(100% + 6px);left:0;z-index:300;min-width:260px;background:rgba(13,13,17,.98);border:1px solid var(--line2);border-radius:18px;padding:10px;box-shadow:0 30px 60px -12px rgba(0,0,0,.75);display:grid;gap:2px}
+.navmenu.hidden{display:none}
+.navmenu button{display:flex;align-items:center;gap:12px;width:100%;text-align:left;background:transparent;border:0;border-radius:12px;padding:12px 14px;color:var(--ink);font:600 13px var(--sans);letter-spacing:.08em;text-transform:uppercase;cursor:pointer}
+.navmenu button:hover{background:rgba(168,85,247,.15)}
+.navmenu button svg{width:19px;height:19px;flex:0 0 auto}
+body.light .navmenu{background:#FFFFFF}
 .burger.open span:nth-child(1){transform:none}
 .burger.open span:nth-child(2){opacity:1}
 .burger.open span:nth-child(3){transform:none}
@@ -1037,7 +1043,7 @@ details summary{color:#C084FC}
  </aside>
 
  <main class="main">
-  <div class="topbar"><button class="burger open" id="navToggle" onclick="toggleNav()" aria-label="Open or close menu"><span></span><span></span><span></span></button><span class="topbar-title">Voice AI Care</span><div class="gsearch"><input id="globalSearch" placeholder="Search patients — name, ID or mobile… ( press / )" oninput="globalSearchGo()" onfocus="globalSearchGo()" autocomplete="off"><div id="globalResults" class="gresults hidden"></div></div><button class="themebtn" id="themeBtn" onclick="toggleTheme()" aria-label="Light or dark theme" title="Light / dark theme"><svg id="themeIconSun" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M2 12h2m16 0h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg><svg id="themeIconMoon" class="hidden" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></button></div>
+  <div class="topbar"><button class="burger" id="navToggle" onclick="toggleNav(event)" aria-label="Open or close menu"><span></span><span></span><span></span></button><div id="navMenu" class="navmenu hidden"></div><span class="topbar-title">Voice AI Care</span><div class="gsearch"><input id="globalSearch" placeholder="Search patients — name, ID or mobile… ( press / )" oninput="globalSearchGo()" onfocus="globalSearchGo()" autocomplete="off"><div id="globalResults" class="gresults hidden"></div></div><button class="themebtn" id="themeBtn" onclick="toggleTheme()" aria-label="Light or dark theme" title="Light / dark theme"><svg id="themeIconSun" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M2 12h2m16 0h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg><svg id="themeIconMoon" class="hidden" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></button></div>
   <!-- DASHBOARD -->
   <section id="page-dashboard" class="page">
     <div class="hero-card silk"><span class="eyebrow violet" style="position:relative;z-index:1">Dashboard · Today</span><div style="display:flex;gap:18px;align-items:center;position:relative;z-index:1"><img id="heroLogo" class="hidden" alt="Hospital logo" style="width:74px;height:74px;object-fit:cover;border-radius:20px;border:2px solid rgba(255,255,255,.35);flex:0 0 auto"><div><h3 id="hospName">Hospital</h3><p id="hospLine"></p></div></div><p class="small" style="opacity:.9;position:relative;z-index:1">Today at a glance — messages, calls, follow-ups and alerts.</p><button class="btn small" style="position:relative;z-index:1" onclick="printToday()">Print Today's List</button></div>
@@ -1278,6 +1284,7 @@ async function logout(){try{await api('/api/logout','POST',{})}catch(e){} locati
 function buildNav(){
   let items=NAV.filter(n=>!(n[0]==='staff'&&ME.role!=='Doctor'));
   $('sideNav').innerHTML=items.map(n=>'<button class="navbtn" data-nav="'+n[0]+'" onclick="showPage(\''+n[0]+'\')">'+icon(n[2])+esc(n[1])+(n[0]==='alerts'?'<span class="navbadge hidden" id="alertBadge">0</span>':'')+'</button>').join('');
+  let nm=$('navMenu');if(nm)nm.innerHTML=items.map(n=>'<button onclick="showPage(\''+n[0]+'\')">'+icon(n[2])+esc(n[1])+'</button>').join('');
   $('bottomNav').innerHTML=items.map(n=>'<button data-nav="'+n[0]+'" onclick="showPage(\''+n[0]+'\')">'+icon(n[2],20)+esc(n[1])+'</button>').join('');
 }
 function updateAlertBadge(n){let b=$('alertBadge');if(!b)return;b.textContent=n;b.classList.toggle('hidden',!n)}
@@ -1295,13 +1302,13 @@ async function enterApp(){
   showPage('dashboard');
 }
 const PAGES=['dashboard','patients','addpatient','messages','calls','alerts','staff','activity','settings'];
-function toggleNav(){
-  let sh=document.querySelector('.shell'),b=$('navToggle');if(!sh||!b)return;
-  if(window.innerWidth<=900){sh.classList.toggle('nav-open');b.classList.toggle('open',sh.classList.contains('nav-open'))}
-  else{sh.classList.toggle('nav-closed');b.classList.toggle('open',!sh.classList.contains('nav-closed'))}
+function toggleNav(ev){
+  if(ev)ev.stopPropagation();
+  let m=$('navMenu');if(m)m.classList.toggle('hidden');
 }
+document.addEventListener('click',e=>{let m=$('navMenu');if(m&&!m.classList.contains('hidden')&&!e.target.closest('.topbar'))m.classList.add('hidden');});
 function showPage(p){
-  if(window.innerWidth<=900){let sh=document.querySelector('.shell');if(sh&&sh.classList.contains('nav-open')){sh.classList.remove('nav-open');let b=$('navToggle');if(b)b.classList.remove('open')}}
+  let m=$('navMenu');if(m)m.classList.add('hidden');
   if(p==='patient')p='patients';
   PAGES.forEach(x=>$('page-'+x).classList.toggle('hidden',x!==p));
   document.querySelectorAll('[data-nav]').forEach(b=>b.classList.toggle('on',b.dataset.nav===p||(p==='addpatient'&&b.dataset.nav==='patients')||(p==='patient'&&b.dataset.nav==='patients')));
