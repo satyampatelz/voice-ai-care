@@ -492,10 +492,11 @@ class Handler(BaseHTTPRequestHandler):
                 log_activity(conn,hid,who,f"Resolved alert #{m.group(1)}"); conn.commit()
                 return self.send_json({"ok":True})
             if path == "/api/settings":
-                allowed = ["sms_provider","sms_sid","sms_token","sms_from","call_provider","call_sid","call_token","call_from"]
+                allowed = ["sms_provider","sms_sid","sms_token","sms_from","call_provider","call_sid","call_token","call_from","hospital_logo"]
                 for k in allowed:
+                    if k not in body: continue
                     v = (body.get(k) or "").strip()
-                    if v and "••••" not in v:
+                    if (v or k=="hospital_logo") and "••••" not in v:
                         conn.execute("INSERT INTO settings(hospital_pk,key,value) VALUES(?,?,?) ON CONFLICT(hospital_pk,key) DO UPDATE SET value=excluded.value",
                                      (hid,k,v))
                 log_activity(conn,hid,who,"Updated provider settings"); conn.commit()
@@ -620,6 +621,32 @@ HTML = r"""<!DOCTYPE html>
  --serif:Georgia,"Times New Roman",serif;
 }
 html{scroll-behavior:smooth}
+/* ---------- Light (day) theme ---------- */
+body.light{--bg:#F3F3F7;--panel:#FFFFFF;--panel2:#F5F5F9;--line:#E2E2EA;--line2:#CFCFD9;--ink:#17171D;--muted:#55555F;--faint:#8B8B95}
+body.light .side{background:#FFFFFF}
+body.light .topbar{background:linear-gradient(180deg,rgba(243,243,247,.92),rgba(243,243,247,.7) 70%,transparent)}
+body.light .blob{opacity:.15}
+body.light #bgCanvas{display:none}
+body.light .note{background:#FBF7FF;color:#3F3F46}
+body.light .modal{background:#FFFFFF}
+body.light ::-webkit-scrollbar-track{background:#E9E9EF}
+body.light .bottomnav{background:rgba(255,255,255,.92)}
+/* ---------- Global search ---------- */
+.gsearch{position:relative;flex:1;max-width:460px;min-width:120px}
+.gsearch input{margin:0;padding:11px 15px;border-radius:13px}
+.gresults{position:absolute;top:calc(100% + 8px);left:0;right:0;background:var(--panel);border:1px solid var(--line2);border-radius:16px;box-shadow:0 30px 60px rgba(0,0,0,.45);overflow:hidden;z-index:70}
+.gresults button{display:flex;width:100%;gap:10px;align-items:center;background:none;border:0;border-bottom:1px solid var(--line);padding:11px 14px;color:var(--ink);cursor:pointer;text-align:left;font-family:var(--sans);font-size:14.5px}
+.gresults button:last-child{border-bottom:0}
+.gresults button:hover{background:rgba(168,85,247,.12)}
+.themebtn{width:48px;height:48px;flex:0 0 auto;border-radius:15px;border:1px solid var(--line2);background:var(--panel);color:var(--ink);cursor:pointer;display:grid;place-items:center;transition:transform .3s,border-color .3s,box-shadow .3s}
+.themebtn:hover{transform:translateY(-2px);border-color:rgba(168,85,247,.55);box-shadow:0 12px 26px rgba(124,58,237,.3)}
+/* ---------- Skeleton loading ---------- */
+@keyframes shimmer{from{background-position:180% 0}to{background-position:-20% 0}}
+#statGrid.is-loading .stat b,#statGrid.is-loading .stat span{color:transparent!important;background:linear-gradient(100deg,rgba(150,150,160,.18) 40%,rgba(200,200,215,.32) 50%,rgba(150,150,160,.18) 60%);background-size:200% 100%;animation:shimmer 1.1s linear infinite;border-radius:8px}
+/* ---------- Print ---------- */
+#printArea{display:none}
+@media print{body>*{display:none!important}body>#printArea{display:block!important;color:#111;background:#fff;font-family:Arial,sans-serif;padding:10px}
+#printArea h1{font-size:22px;margin:0 0 4px}#printArea h2{font-size:16px;margin:18px 0 6px}#printArea .titem{border-bottom:1px solid #ccc;padding:7px 0;font-size:13.5px}#printArea .badge{border:1px solid #999;border-radius:6px;padding:1px 6px;font-size:11px}}
 body{margin:0;font-family:var(--sans);color:var(--ink);background:var(--bg);min-height:100vh;overflow-x:hidden;font-size:16px;line-height:1.65;-webkit-font-smoothing:antialiased}
 a{color:var(--teal)}
 ::selection{background:rgba(138,59,195,.45);color:#fff}
@@ -972,7 +999,7 @@ details summary{color:#C084FC}
 <!-- ================= APP ================= -->
 <div id="appView" class="shell hidden">
  <aside class="side">
-  <div class="brand"><div class="logo-badge"><svg width="26" height="26" viewBox="0 0 24 24" fill="none"><path d="M12 21s-7.5-4.9-9.7-9.2C.7 8.6 2.6 5 6.1 5c2 0 3.4 1.1 4.2 2.4l1.7 2.6 1.7-2.6C14.5 6.1 15.9 5 17.9 5c3.5 0 5.4 3.6 3.8 6.8C19.5 16.1 12 21 12 21z" fill="#fff"/><path d="M4 12h4l2-4 3 7 2-3h5" stroke="#0f766e" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+  <div class="brand"><div class="logo-badge" id="brandLogoBox"><svg width="26" height="26" viewBox="0 0 24 24" fill="none"><path d="M12 21s-7.5-4.9-9.7-9.2C.7 8.6 2.6 5 6.1 5c2 0 3.4 1.1 4.2 2.4l1.7 2.6 1.7-2.6C14.5 6.1 15.9 5 17.9 5c3.5 0 5.4 3.6 3.8 6.8C19.5 16.1 12 21 12 21z" fill="#fff"/><path d="M4 12h4l2-4 3 7 2-3h5" stroke="#0f766e" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
   <div><h2>Voice AI Care</h2><small>Care, on time</small></div></div>
   <div id="sideNav"></div>
   <div class="spacer"></div>
@@ -983,12 +1010,12 @@ details summary{color:#C084FC}
  </aside>
 
  <main class="main">
-  <div class="topbar"><button class="burger open" id="navToggle" onclick="toggleNav()" aria-label="Menu kholo / band karo"><span></span><span></span><span></span></button><span class="topbar-title">Voice AI Care</span></div>
+  <div class="topbar"><button class="burger open" id="navToggle" onclick="toggleNav()" aria-label="Menu kholo / band karo"><span></span><span></span><span></span></button><span class="topbar-title">Voice AI Care</span><div class="gsearch"><input id="globalSearch" placeholder="Patient khojo — naam, ID ya mobile… ( / dabao )" oninput="globalSearchGo()" onfocus="globalSearchGo()" autocomplete="off"><div id="globalResults" class="gresults hidden"></div></div><button class="themebtn" id="themeBtn" onclick="toggleTheme()" aria-label="Halka / gehra theme" title="Din wala halka theme"><svg id="themeIconSun" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M2 12h2m16 0h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg><svg id="themeIconMoon" class="hidden" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></button></div>
   <!-- DASHBOARD -->
   <section id="page-dashboard" class="page">
-    <div class="hero-card silk"><span class="eyebrow violet" style="position:relative;z-index:1">Dashboard · Today</span><h3 id="hospName">Hospital</h3><p id="hospLine"></p><p class="small" style="opacity:.9">Today at a glance — messages, calls, follow-ups and alerts.</p></div>
+    <div class="hero-card silk"><span class="eyebrow violet" style="position:relative;z-index:1">Dashboard · Today</span><div style="display:flex;gap:18px;align-items:center;position:relative;z-index:1"><img id="heroLogo" class="hidden" alt="Hospital logo" style="width:74px;height:74px;object-fit:cover;border-radius:20px;border:2px solid rgba(255,255,255,.35);flex:0 0 auto"><div><h3 id="hospName">Hospital</h3><p id="hospLine"></p></div></div><p class="small" style="opacity:.9;position:relative;z-index:1">Today at a glance — messages, calls, follow-ups and alerts.</p><button class="btn small" style="position:relative;z-index:1" onclick="printToday()">Print Today's List</button></div>
     <div class="marquee"><div class="marquee-track"><button class="mq-item" onclick="showPage('messages')">Medicine Reminders</button> · <button class="mq-item" onclick="showPage('patients')">Follow-up Care</button> · <button class="mq-item" onclick="showPage('alerts')">Report Alerts</button> · <button class="mq-item" onclick="showPage('calls')">Voice Calls</button> · <button class="mq-item" onclick="showPage('alerts')">Red Alerts Only When Needed</button> · <button class="mq-item" onclick="showPage('messages')">Medicine Reminders</button> · <button class="mq-item" onclick="showPage('patients')">Follow-up Care</button> · <button class="mq-item" onclick="showPage('alerts')">Report Alerts</button> · <button class="mq-item" onclick="showPage('calls')">Voice Calls</button> · <button class="mq-item" onclick="showPage('alerts')">Red Alerts Only When Needed</button> · </div></div>
-    <div class="grid g4" style="margin-top:18px">
+    <div class="grid g4 is-loading" id="statGrid" style="margin-top:18px">
       <div class="stat s-teal"><i class="stat-num">01</i><b id="stPatients">0</b><span>Total Patients</span></div>
       <div class="stat s-blue"><i class="stat-num">02</i><b id="stMsg">0</b><span>Messages Today</span></div>
       <div class="stat s-cyan"><i class="stat-num">03</i><b id="stReplies">0</b><span>Patient Replies Today</span></div>
@@ -1142,6 +1169,14 @@ details summary{color:#C084FC}
   <!-- SETTINGS -->
   <section id="page-settings" class="page hidden">
     <div class="pagehead"><div><span class="eyebrow">Settings</span><h2>Settings</h2><p>Real SMS and calling provider keys. Without keys, everything stays clearly Simulated / Browser Test.</p></div></div>
+    <div class="glass card"><h3>Hospital Logo — apna photo/logo lagao</h3>
+      <p class="muted small">Logo dashboard pe bade naam ke saath aur side me dikhega. Photo chhoti karke save hoti hai.</p>
+      <img id="logoPreview" class="hidden" alt="Logo preview" style="width:84px;height:84px;object-fit:cover;border-radius:18px;border:1px solid var(--line2);margin:8px 0">
+      <label>Logo photo chuno</label><input type="file" id="logoFile" accept="image/*" onchange="logoPicked()">
+      <div class="err" id="logoErr"></div><div class="ok" id="logoOk"></div>
+      <button class="btn small" onclick="saveLogo()">Save Logo</button>
+      <button class="btn small alt" onclick="removeLogo()">Remove Logo</button>
+    </div>
     <div class="glass card"><h3>Real SMS — Twilio</h3>
       <div class="fgrid">
         <div><label>Provider</label><input id="set_sms_provider" placeholder="Twilio"></div>
@@ -1223,6 +1258,7 @@ async function enterApp(){
   ME=await api('/api/me');
   $('authView').classList.add('hidden');$('appView').classList.remove('hidden');
   buildNav();
+  try{let st=await api('/api/settings');if(st.settings&&st.settings.hospital_logo)applyLogo(st.settings.hospital_logo)}catch(e){}
   $('sideWho').textContent='Logged in: '+ME.who+' ('+ME.role+')';
   $('hospName').textContent=ME.hospital.name;
   $('hospLine').textContent=ME.hospital.address+' · '+ME.hospital.mobile+' · ID: '+ME.hospital.hospital_id;
@@ -1258,6 +1294,88 @@ async function loadDash(){
   let s=await api('/api/summaries');
   $('summaryList').innerHTML=s.summaries.length?s.summaries.map(x=>'<div class="titem">'+esc(x.text)+'<br><small class="muted">'+esc(x.created_at)+'</small></div>').join(''):'No summaries yet.';
   drawChart(d.chart||[]);
+  let sg=$('statGrid');if(sg)sg.classList.remove('is-loading');
+}
+/* ---------- Theme (dark / light) ---------- */
+function applyTheme(light){
+  document.body.classList.toggle('light',!!light);
+  let s=$('themeIconSun'),m=$('themeIconMoon');if(s)s.classList.toggle('hidden',!!light);if(m)m.classList.toggle('hidden',!light);
+}
+function toggleTheme(){
+  let light=!document.body.classList.contains('light');applyTheme(light);
+  try{localStorage.setItem('vac-theme',light?'light':'dark')}catch(e){}
+}
+/* ---------- Global patient search ---------- */
+async function globalSearchGo(){
+  let inp=$('globalSearch'),box=$('globalResults');if(!inp||!box)return;
+  let q=inp.value.trim().toLowerCase();
+  if(!q){box.classList.add('hidden');box.innerHTML='';return}
+  if(!PATIENTS.length){try{let d=await api('/api/patients');PATIENTS=d.patients||[]}catch(e){}}
+  let list=PATIENTS.filter(p=>((p.patient_id||'')+' '+(p.name||'')+' '+(p.mobile||'')+' '+(p.disease||'')).toLowerCase().indexOf(q)>=0).slice(0,7);
+  if(!list.length){box.innerHTML='<div style="padding:13px 15px" class="muted small">Koi patient nahi mila.</div>';box.classList.remove('hidden');return}
+  box.innerHTML=list.map(p=>'<button onclick="openFromSearch('+p.id+')"><span class="avatar" style="width:34px;height:34px;font-size:12px">'+initials(p.name)+'</span><span style="flex:1;min-width:0"><b>'+esc(p.name)+'</b><br><small class="muted">'+esc(p.patient_id)+' · '+esc(p.disease||'')+'</small></span></button>').join('');
+  box.classList.remove('hidden');
+}
+function openFromSearch(id){
+  let box=$('globalResults');if(box)box.classList.add('hidden');let inp=$('globalSearch');if(inp)inp.value='';
+  showPage('patients');selectPatient(id);
+}
+document.addEventListener('click',e=>{let w=document.querySelector('.gsearch');if(w&&!w.contains(e.target)){let b=$('globalResults');if(b)b.classList.add('hidden')}});
+document.addEventListener('keydown',e=>{
+  if((e.key==='/'||((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'))&&!/input|textarea|select/i.test(document.activeElement.tagName)){
+    let app=$('appView');if(app&&!app.classList.contains('hidden')){e.preventDefault();let s=$('globalSearch');if(s)s.focus()}
+  }
+});
+/* ---------- Print ---------- */
+function printToday(){
+  let pa=$('printArea');if(!pa)return;
+  pa.innerHTML='<h1>'+esc($('hospName').textContent)+'</h1><p>'+esc($('hospLine').textContent)+'</p><p>Aaj ki list — '+new Date().toLocaleDateString('en-IN',{weekday:'long',day:'numeric',month:'long',year:'numeric'})+'</p>'
+  +'<h2>Messages Going Today</h2>'+$('todayMsgs').innerHTML
+  +'<h2>Red Alerts</h2>'+$('alertList').innerHTML;
+  window.print();
+}
+function printPatient(){
+  if(!CURPAT||!CURPAT.patient)return;let p=CURPAT.patient;let pa=$('printArea');if(!pa)return;
+  pa.innerHTML='<h1>'+esc(p.name)+' ('+esc(p.patient_id)+')</h1><p>'+esc($('hospName').textContent)+' · '+esc($('hospLine').textContent)+'</p>'
+  +'<p>Age '+p.age+' · '+esc(p.gender)+' · Mobile '+esc(p.mobile)+'<br>Disease: '+esc(p.disease||'—')+' · Language: '+esc(p.language)+'<br>Medicine times: '+esc((p.medicine_times||[]).join(', ')||'—')+' · Till: '+esc(p.medicine_end||'—')+'<br>Follow-up: '+esc((p.followup_at||'—').replace('T',' '))+'</p>'
+  +'<h2>Saved Summaries</h2>'+(CURPAT.summaries&&CURPAT.summaries.length?CURPAT.summaries.map(x=>'<div class="titem">'+esc(x.text)+'</div>').join(''):'<p>—</p>');
+  window.print();
+}
+/* ---------- Hospital logo ---------- */
+let LOGO_DATA=null,BRAND_DEFAULT=null;
+function applyLogo(url){
+  let box=$('brandLogoBox');
+  if(box&&BRAND_DEFAULT===null)BRAND_DEFAULT=box.innerHTML;
+  if(url){
+    if(box)box.innerHTML='<img src="'+url+'" alt="Hospital logo" style="width:100%;height:100%;object-fit:cover;border-radius:inherit">';
+    let h=$('heroLogo');if(h){h.src=url;h.classList.remove('hidden')}
+    let pv=$('logoPreview');if(pv){pv.src=url;pv.classList.remove('hidden')}
+  }else{
+    if(box&&BRAND_DEFAULT!==null)box.innerHTML=BRAND_DEFAULT;
+    let h=$('heroLogo');if(h)h.classList.add('hidden');
+    let pv=$('logoPreview');if(pv)pv.classList.add('hidden');
+  }
+}
+function logoPicked(){
+  err('logoErr','');okbox('logoOk','');
+  let f=$('logoFile').files[0];if(!f)return;
+  let img=new Image();
+  img.onload=function(){
+    let c=document.createElement('canvas');let s=Math.min(1,256/Math.max(img.width,img.height));c.width=Math.round(img.width*s);c.height=Math.round(img.height*s);
+    c.getContext('2d').drawImage(img,0,0,c.width,c.height);
+    LOGO_DATA=c.toDataURL('image/png');
+    let pv=$('logoPreview');pv.src=LOGO_DATA;pv.classList.remove('hidden');
+    URL.revokeObjectURL(img.src);
+  };
+  img.onerror=function(){err('logoErr','Ye photo nahi khuli — dusri photo try karo.')};
+  img.src=URL.createObjectURL(f);
+}
+async function saveLogo(){
+  if(LOGO_DATA===null){err('logoErr','Pehle photo chuno, phir Save dabao.');return}
+  try{await api('/api/settings','POST',{hospital_logo:LOGO_DATA});applyLogo(LOGO_DATA);LOGO_DATA=null;okbox('logoOk','✓ Logo save ho gaya — dashboard pe dikh raha hai.')}catch(e){err('logoErr',e.message)}
+}
+async function removeLogo(){
+  try{await api('/api/settings','POST',{hospital_logo:''});LOGO_DATA=null;applyLogo('');okbox('logoOk','Logo hata diya.')}catch(e){err('logoErr',e.message)}
 }
 function drawChart(data){
   let cv=$('chartCanvas');if(!cv)return;let ctx=cv.getContext('2d');ctx.clearRect(0,0,cv.width,cv.height);
@@ -1318,7 +1436,7 @@ function renderPatient(){
   let activeAlerts=CURPAT.alerts.filter(a=>!a.resolved).length;
   $('patHeader').innerHTML='<div class="rowflex"><div class="avatar" style="width:72px;height:72px;font-size:26px">'+initials(p.name)+'</div><div style="flex:1;min-width:220px"><span class="eyebrow">Patient</span><h2 class="serif" style="margin:0 0 8px;font-size:34px;line-height:1.15">'+esc(p.name)+'</h2><span class="pid-label">'+esc(p.patient_id)+'</span> <span class="badge grey">'+esc(p.disease||'—')+'</span> <span class="badge">'+esc(p.language)+'</span> <span class="badge '+(p.consent?'green':'amber')+'">'+(p.consent?'Consent: Yes':'Consent: Not recorded')+'</span>'+(p.messages_off?' <span class="badge red">Messages OFF</span>':'')+'<div class="muted small" style="margin-top:8px">Age '+p.age+' · '+esc(p.gender)+' · Mobile '+esc(p.mobile)+'<br>Follow-up: '+esc((p.followup_at||'—').replace('T',' '))+'</div></div></div>'
   +'<div class="qstats"><div class="qstat"><b style="color:var(--teal)">'+((p.medicine_times||[]).length)+'</b><span>Medicine Times / Day</span></div><div class="qstat"><b style="color:#93C5FD">'+sentCount+'</b><span>Messages Sent</span></div><div class="qstat"><b style="color:#C084FC">'+CURPAT.calls.length+'</b><span>Calls Done</span></div><div class="qstat"><b style="color:var(--red)">'+activeAlerts+'</b><span>Active Alerts</span></div></div>'
-  +'<div style="margin-top:18px"><button class="btn violet" onclick="startCallFor('+p.id+')">Call Patient</button><button class="btn" onclick="goSendMessage('+p.id+')">Send Message</button><button class="btn alt" onclick="CURTAB=\'edit\';renderPatient()">Edit</button><button class="btn red" onclick="stopAll('+p.id+')">Stop All Messages</button></div>';
+  +'<div style="margin-top:18px"><button class="btn violet" onclick="startCallFor('+p.id+')">Call Patient</button><button class="btn" onclick="goSendMessage('+p.id+')">Send Message</button><button class="btn alt" onclick="CURTAB=\'edit\';renderPatient()">Edit</button><button class="btn alt" onclick="printPatient()">Print Summary</button><button class="btn red" onclick="stopAll('+p.id+')">Stop All Messages</button></div>';
   let tabs=[['overview','Overview'],['medicine','Medicine'],['messages','Messages'],['calls','Calls'],['reports','Test Results'],['edit','Edit']];
   $('patTabs').innerHTML=tabs.map(t=>'<div class="ptab '+(CURTAB===t[0]?'on':'')+'" onclick="CURTAB=\''+t[0]+'\';renderPatient()">'+t[1]+'</div>').join('');
   let b=$('patTabBody');
@@ -1535,6 +1653,7 @@ async function loadAct(){let d=await api('/api/activity');$('actList').innerHTML
 async function loadSettings(){
   let d=await api('/api/settings');let s=d.settings||{};
   ['sms_provider','sms_sid','sms_token','sms_from','call_provider','call_sid','call_token','call_from'].forEach(k=>{let el=$('set_'+k);if(el&&s[k])el.value=s[k]});
+  if(s.hospital_logo)applyLogo(s.hospital_logo);
 }
 async function saveSettings(){
   let body={};['sms_provider','sms_sid','sms_token','sms_from','call_provider','call_sid','call_token','call_from'].forEach(k=>{body[k]=$('set_'+k).value});
@@ -1584,9 +1703,9 @@ if('serviceWorker' in navigator){window.addEventListener('load',()=>{navigator.s
   (function loop(now){requestAnimationFrame(loop);if(document.hidden)return;gl.uniform2f(uR,cv.width,cv.height);gl.uniform1f(uT,(now-t0)/1000);gl.drawArrays(gl.TRIANGLE_STRIP,0,4)})(t0);
 })();
 
-(async()=>{if(window.innerWidth<=900){let b=$('navToggle');if(b)b.classList.remove('open')}try{await api('/api/me');enterApp()}catch(e){firstRunCheck()}})();
+(async()=>{try{if(localStorage.getItem('vac-theme')==='light')applyTheme(true)}catch(e){}if(window.innerWidth<=900){let b=$('navToggle');if(b)b.classList.remove('open')}try{await api('/api/me');enterApp()}catch(e){firstRunCheck()}})();
 if(window.speechSynthesis){speechSynthesis.getVoices();speechSynthesis.onvoiceschanged=()=>speechSynthesis.getVoices();}
-</script></body></html>
+</script><div id="printArea"></div></body></html>
 """
 
 def main():

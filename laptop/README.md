@@ -1,5 +1,13 @@
 # Voice AI Care
 
+## What's new in v5
+
+- **Light (day) theme** — sun/moon button in the top bar switches the whole app between the dark theme and a clean light theme for bright clinic rooms; the choice is remembered on the laptop.
+- **Global patient search** — a search box in the top bar on every page: type a name, Patient ID or mobile (or press `/` or `Ctrl+K`), click the result and that patient's file opens directly.
+- **Print buttons** — "Print Today's List" on the dashboard and "Print Summary" on every patient print a clean paper copy (hospital name, today's messages and alerts / patient details and summaries).
+- **Hospital logo** — Settings → Hospital Logo: upload your clinic's photo/logo once (auto-shrunk to 256px, saved in your own database); it then shows next to the big hospital name on the dashboard and in the sidebar.
+- **Skeleton loading** — dashboard numbers shimmer softly while data loads instead of flashing zeros.
+
 ## What's new in v4
 
 - **Bigger, wider pages** — layout now uses up to 1760px with roomier padding and bigger dashboard numbers; nothing is cut off on the right side any more (overflow fixes across the app shell, patient split view and grids).
