@@ -694,8 +694,19 @@ a{color:var(--teal)}
 .createbox .cgrid{display:grid;grid-template-columns:1fr 1fr;gap:2px 18px}
 .hero{text-align:left;padding:0}
 /* ---------- App shell ---------- */
-.shell{position:relative;z-index:2;display:grid;grid-template-columns:264px minmax(0,1fr);min-height:100vh}
-.side{position:sticky;top:0;height:100vh;padding:34px 22px;background:#08080A;border-right:1px solid var(--line);display:flex;flex-direction:column;gap:4px}
+.shell{position:relative;z-index:2;display:flex;min-height:100vh}
+.side{position:sticky;top:0;height:100vh;flex:0 0 264px;width:264px;overflow:hidden;padding:34px 22px;background:#08080A;border-right:1px solid var(--line);display:flex;flex-direction:column;gap:4px;transition:flex-basis .5s cubic-bezier(.22,.61,.36,1),width .5s cubic-bezier(.22,.61,.36,1),padding .5s cubic-bezier(.22,.61,.36,1),opacity .35s ease}
+.side .brand,.side .navbtn,.side .who{white-space:nowrap}
+.shell.nav-closed .side{flex-basis:0;width:0;padding-left:0;padding-right:0;opacity:0;border-right:0;pointer-events:none}
+.topbar{position:sticky;top:0;z-index:50;display:flex;align-items:center;gap:16px;padding:14px 0 12px;margin:-14px 0 10px;background:linear-gradient(180deg,rgba(6,6,7,.88),rgba(6,6,7,.65) 70%,transparent);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
+.topbar-title{font-size:12px;letter-spacing:.24em;text-transform:uppercase;color:var(--muted);font-weight:700}
+.burger{width:48px;height:48px;flex:0 0 auto;border-radius:15px;border:1px solid rgba(168,85,247,.45);background:linear-gradient(145deg,rgba(138,59,195,.28),rgba(14,165,164,.16));box-shadow:0 10px 26px rgba(124,58,237,.35),inset 0 1px 0 rgba(255,255,255,.14);cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;transition:transform .3s,box-shadow .3s,border-color .3s;padding:0}
+.burger:hover{transform:translateY(-2px);border-color:rgba(45,212,191,.6);box-shadow:0 14px 32px rgba(124,58,237,.45),0 0 18px rgba(45,212,191,.25),inset 0 1px 0 rgba(255,255,255,.16)}
+.burger span{display:block;width:21px;height:2.4px;border-radius:3px;background:linear-gradient(90deg,#E9D5FF,#5EEAD4);transition:transform .4s cubic-bezier(.22,.61,.36,1),opacity .25s,width .3s}
+.burger span:nth-child(2){width:15px;margin-right:6px}
+.burger.open span:nth-child(1){transform:translateY(7.4px) rotate(45deg)}
+.burger.open span:nth-child(2){opacity:0;width:21px;margin-right:0}
+.burger.open span:nth-child(3){transform:translateY(-7.4px) rotate(-45deg)}
 .side .brand{display:flex;gap:14px;align-items:center;padding:2px 8px 28px;border-bottom:1px solid var(--line);margin-bottom:22px}
 .side .brand .logo-badge{width:44px;height:44px;border-radius:12px}
 .side h2{margin:0;font-size:14px;letter-spacing:.2em;text-transform:uppercase;font-weight:700;background:linear-gradient(92deg,#FFFFFF 0%,#E9D5FF 30%,#C084FC 55%,#5EEAD4 85%,#FFFFFF 100%);background-size:200% 100%;-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;color:transparent;animation:nameRevealSide .9s cubic-bezier(.22,.61,.36,1) both,nameFlow 8s ease-in-out 1s infinite}
@@ -707,7 +718,7 @@ a{color:var(--teal)}
 .navbtn.on{color:#C084FC;border-left-color:var(--violet);background:linear-gradient(90deg,rgba(138,59,195,.18),rgba(45,212,191,.04) 70%,transparent);padding-left:22px}
 .side .spacer{flex:1}
 .side .who{font-size:12px;color:var(--muted);padding:16px 10px 8px;border-top:1px solid var(--line);line-height:1.6}
-.main{padding:72px clamp(32px,5vw,96px) 120px;max-width:1760px;width:100%;margin:0 auto;min-width:0}
+.main{padding:72px clamp(32px,5vw,96px) 120px;max-width:1760px;width:100%;margin:0 auto;min-width:0;flex:1 1 auto}
 .grid>*{min-width:0}
 .card,.glass,.stat,.titem{overflow-wrap:break-word}
 #bgCanvas{position:fixed;inset:0;width:100%;height:100%;z-index:0;pointer-events:none;opacity:0;transition:opacity 1.6s ease}
@@ -856,7 +867,9 @@ img.preview{max-width:100%;border-radius:16px;margin:10px 0;border:1px solid var
 canvas.chart{width:100%;height:220px}
 details summary{color:#C084FC}
 @media(max-width:900px){
- .shell{grid-template-columns:1fr}.side{display:none}.main{padding:30px 18px 120px}
+ .shell{display:block}.side{display:none}.main{padding:30px 18px 120px}
+ .shell.nav-open .side{display:flex;position:fixed;left:0;top:0;z-index:90;width:272px;flex-basis:272px;box-shadow:30px 0 80px rgba(0,0,0,.6);opacity:1}
+ .topbar{margin:-8px 0 6px}
  .authsplit{grid-template-columns:1fr;min-height:auto}
  .authhero{padding:44px 24px 30px;gap:28px}
  .authside{padding:34px 22px 60px}
@@ -970,6 +983,7 @@ details summary{color:#C084FC}
  </aside>
 
  <main class="main">
+  <div class="topbar"><button class="burger open" id="navToggle" onclick="toggleNav()" aria-label="Menu kholo / band karo"><span></span><span></span><span></span></button><span class="topbar-title">Voice AI Care</span></div>
   <!-- DASHBOARD -->
   <section id="page-dashboard" class="page">
     <div class="hero-card silk"><span class="eyebrow violet" style="position:relative;z-index:1">Dashboard · Today</span><h3 id="hospName">Hospital</h3><p id="hospLine"></p><p class="small" style="opacity:.9">Today at a glance — messages, calls, follow-ups and alerts.</p></div>
@@ -1218,7 +1232,13 @@ async function enterApp(){
   showPage('dashboard');
 }
 const PAGES=['dashboard','patients','addpatient','messages','calls','alerts','staff','activity','settings'];
+function toggleNav(){
+  let sh=document.querySelector('.shell'),b=$('navToggle');if(!sh||!b)return;
+  if(window.innerWidth<=900){sh.classList.toggle('nav-open');b.classList.toggle('open',sh.classList.contains('nav-open'))}
+  else{sh.classList.toggle('nav-closed');b.classList.toggle('open',!sh.classList.contains('nav-closed'))}
+}
 function showPage(p){
+  if(window.innerWidth<=900){let sh=document.querySelector('.shell');if(sh&&sh.classList.contains('nav-open')){sh.classList.remove('nav-open');let b=$('navToggle');if(b)b.classList.remove('open')}}
   if(p==='patient')p='patients';
   PAGES.forEach(x=>$('page-'+x).classList.toggle('hidden',x!==p));
   document.querySelectorAll('[data-nav]').forEach(b=>b.classList.toggle('on',b.dataset.nav===p||(p==='addpatient'&&b.dataset.nav==='patients')||(p==='patient'&&b.dataset.nav==='patients')));
@@ -1564,7 +1584,7 @@ if('serviceWorker' in navigator){window.addEventListener('load',()=>{navigator.s
   (function loop(now){requestAnimationFrame(loop);if(document.hidden)return;gl.uniform2f(uR,cv.width,cv.height);gl.uniform1f(uT,(now-t0)/1000);gl.drawArrays(gl.TRIANGLE_STRIP,0,4)})(t0);
 })();
 
-(async()=>{try{await api('/api/me');enterApp()}catch(e){firstRunCheck()}})();
+(async()=>{if(window.innerWidth<=900){let b=$('navToggle');if(b)b.classList.remove('open')}try{await api('/api/me');enterApp()}catch(e){firstRunCheck()}})();
 if(window.speechSynthesis){speechSynthesis.getVoices();speechSynthesis.onvoiceschanged=()=>speechSynthesis.getVoices();}
 </script></body></html>
 """
