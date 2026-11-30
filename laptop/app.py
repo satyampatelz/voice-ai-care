@@ -221,7 +221,6 @@ class Handler(BaseHTTPRequestHandler):
         if path in ("/","/index.html"):
             data = HTML.encode()
             self.send_response(200); self.send_header("Content-Type","text/html; charset=utf-8")
-            self.send_header("Cache-Control","no-store")
             self.send_header("Content-Length",str(len(data))); self.end_headers(); self.wfile.write(data); return
         if path == "/manifest.json":
             data = MANIFEST.encode()
@@ -230,7 +229,6 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/sw.js":
             data = SERVICE_WORKER.encode()
             self.send_response(200); self.send_header("Content-Type","application/javascript")
-            self.send_header("Cache-Control","no-store")
             self.send_header("Content-Length",str(len(data))); self.end_headers(); self.wfile.write(data); return
         if path in ("/icon-192.png","/icon-512.png"):
             fpath = os.path.join(os.path.dirname(os.path.abspath(__file__)), path[1:])
@@ -494,11 +492,10 @@ class Handler(BaseHTTPRequestHandler):
                 log_activity(conn,hid,who,f"Resolved alert #{m.group(1)}"); conn.commit()
                 return self.send_json({"ok":True})
             if path == "/api/settings":
-                allowed = ["sms_provider","sms_sid","sms_token","sms_from","call_provider","call_sid","call_token","call_from","hospital_logo"]
+                allowed = ["sms_provider","sms_sid","sms_token","sms_from","call_provider","call_sid","call_token","call_from"]
                 for k in allowed:
-                    if k not in body: continue
                     v = (body.get(k) or "").strip()
-                    if (v or k=="hospital_logo") and "••••" not in v:
+                    if v and "••••" not in v:
                         conn.execute("INSERT INTO settings(hospital_pk,key,value) VALUES(?,?,?) ON CONFLICT(hospital_pk,key) DO UPDATE SET value=excluded.value",
                                      (hid,k,v))
                 log_activity(conn,hid,who,"Updated provider settings"); conn.commit()
@@ -593,19 +590,13 @@ MANIFEST = json.dumps({
 })
 
 SERVICE_WORKER = """
-const CACHE = 'voice-ai-care-v2';
+const CACHE = 'voice-ai-care-v1';
 const SHELL = ['/', '/manifest.json', '/icon-192.png', '/icon-512.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL))); self.skipWaiting(); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k))))); self.clients.claim(); });
 self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.pathname.startsWith('/api/') || url.pathname.startsWith('/voice/')) return;
-  if (url.pathname === '/' || url.pathname === '/index.html') {
-    e.respondWith(fetch(e.request).then(res => {
-      const copy = res.clone(); caches.open(CACHE).then(c => c.put('/', copy)); return res;
-    }).catch(() => caches.match('/')));
-    return;
-  }
   e.respondWith(caches.match(e.request).then(hit => hit || fetch(e.request).then(res => {
     const copy = res.clone(); caches.open(CACHE).then(c => c.put(e.request, copy)); return res;
   }).catch(() => caches.match('/'))));
@@ -629,32 +620,6 @@ HTML = r"""<!DOCTYPE html>
  --serif:Georgia,"Times New Roman",serif;
 }
 html{scroll-behavior:smooth}
-/* ---------- Light (day) theme ---------- */
-body.light{--bg:#F3F3F7;--panel:#FFFFFF;--panel2:#F5F5F9;--line:#E2E2EA;--line2:#CFCFD9;--ink:#17171D;--muted:#55555F;--faint:#8B8B95}
-body.light .side{background:#FFFFFF}
-body.light .topbar{background:linear-gradient(180deg,rgba(243,243,247,.92),rgba(243,243,247,.7) 70%,transparent)}
-body.light .blob{opacity:.15}
-body.light #bgCanvas{display:none}
-body.light .note{background:#FBF7FF;color:#3F3F46}
-body.light .modal{background:#FFFFFF}
-body.light ::-webkit-scrollbar-track{background:#E9E9EF}
-body.light .bottomnav{background:rgba(255,255,255,.92)}
-/* ---------- Global search ---------- */
-.gsearch{position:relative;flex:1;max-width:460px;min-width:120px}
-.gsearch input{margin:0;padding:11px 15px;border-radius:13px}
-.gresults{position:absolute;top:calc(100% + 8px);left:0;right:0;background:var(--panel);border:1px solid var(--line2);border-radius:16px;box-shadow:0 30px 60px rgba(0,0,0,.45);overflow:hidden;z-index:70}
-.gresults button{display:flex;width:100%;gap:10px;align-items:center;background:none;border:0;border-bottom:1px solid var(--line);padding:11px 14px;color:var(--ink);cursor:pointer;text-align:left;font-family:var(--sans);font-size:14.5px}
-.gresults button:last-child{border-bottom:0}
-.gresults button:hover{background:rgba(168,85,247,.12)}
-.themebtn{width:48px;height:48px;flex:0 0 auto;border-radius:15px;border:1px solid var(--line2);background:var(--panel);color:var(--ink);cursor:pointer;display:grid;place-items:center;transition:transform .3s,border-color .3s,box-shadow .3s}
-.themebtn:hover{transform:translateY(-2px);border-color:rgba(168,85,247,.55);box-shadow:0 12px 26px rgba(124,58,237,.3)}
-/* ---------- Skeleton loading ---------- */
-@keyframes shimmer{from{background-position:180% 0}to{background-position:-20% 0}}
-#statGrid.is-loading .stat b,#statGrid.is-loading .stat span{color:transparent!important;background:linear-gradient(100deg,rgba(150,150,160,.18) 40%,rgba(200,200,215,.32) 50%,rgba(150,150,160,.18) 60%);background-size:200% 100%;animation:shimmer 1.1s linear infinite;border-radius:8px}
-/* ---------- Print ---------- */
-#printArea{display:none}
-@media print{body>*{display:none!important}body>#printArea{display:block!important;color:#111;background:#fff;font-family:Arial,sans-serif;padding:10px}
-#printArea h1{font-size:22px;margin:0 0 4px}#printArea h2{font-size:16px;margin:18px 0 6px}#printArea .titem{border-bottom:1px solid #ccc;padding:7px 0;font-size:13.5px}#printArea .badge{border:1px solid #999;border-radius:6px;padding:1px 6px;font-size:11px}}
 body{margin:0;font-family:var(--sans);color:var(--ink);background:var(--bg);min-height:100vh;overflow-x:hidden;font-size:16px;line-height:1.65;-webkit-font-smoothing:antialiased}
 a{color:var(--teal)}
 ::selection{background:rgba(138,59,195,.45);color:#fff}
@@ -690,8 +655,8 @@ a{color:var(--teal)}
 .silk::before{content:"";position:absolute;z-index:0;width:72%;height:62%;left:6%;top:16%;background:radial-gradient(closest-side,rgba(168,85,247,.34),rgba(45,212,191,.16) 55%,transparent 76%);filter:blur(32px);pointer-events:none;animation:glowDrift 16s ease-in-out infinite;will-change:transform,opacity}
 .authhero>*,.hero-card>*{position:relative;z-index:1}
 /* ---------- Auth ---------- */
-.authwrap{position:relative;z-index:2;max-width:1760px;margin:0 auto;padding:0 28px 88px}
-.authsplit{display:grid;grid-template-columns:minmax(0,1.08fr) minmax(0,.92fr);min-height:100vh}
+.authwrap{position:relative;z-index:2;max-width:1500px;margin:0 auto;padding:0 0 88px}
+.authsplit{display:grid;grid-template-columns:1.08fr .92fr;min-height:100vh}
 .authhero{padding:88px 72px;display:flex;flex-direction:column;justify-content:space-between;gap:56px}
 .authhero .brandline{display:flex;align-items:center;gap:16px}
 .logo-badge{width:56px;height:56px;border-radius:16px;background:linear-gradient(145deg,var(--violet),var(--teal2));display:grid;place-items:center;border:1px solid rgba(255,255,255,.18);flex:0 0 auto;animation:badgeFloat 5s ease-in-out infinite;will-change:transform,box-shadow}
@@ -729,19 +694,8 @@ a{color:var(--teal)}
 .createbox .cgrid{display:grid;grid-template-columns:1fr 1fr;gap:2px 18px}
 .hero{text-align:left;padding:0}
 /* ---------- App shell ---------- */
-.shell{position:relative;z-index:2;display:flex;min-height:100vh}
-.side{position:sticky;top:0;height:100vh;flex:0 0 264px;width:264px;overflow:hidden;padding:34px 22px;background:#08080A;border-right:1px solid var(--line);display:flex;flex-direction:column;gap:4px;transition:flex-basis .5s cubic-bezier(.22,.61,.36,1),width .5s cubic-bezier(.22,.61,.36,1),padding .5s cubic-bezier(.22,.61,.36,1),opacity .35s ease}
-.side .brand,.side .navbtn,.side .who{white-space:nowrap}
-.shell.nav-closed .side{flex-basis:0;width:0;padding-left:0;padding-right:0;opacity:0;border-right:0;pointer-events:none}
-.topbar{position:sticky;top:0;z-index:50;display:flex;align-items:center;gap:16px;padding:14px 0 12px;margin:-14px 0 10px;background:linear-gradient(180deg,rgba(6,6,7,.88),rgba(6,6,7,.65) 70%,transparent);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
-.topbar-title{font-size:12px;letter-spacing:.24em;text-transform:uppercase;color:var(--muted);font-weight:700}
-.burger{width:48px;height:48px;flex:0 0 auto;border-radius:15px;border:1px solid rgba(168,85,247,.45);background:linear-gradient(145deg,rgba(138,59,195,.28),rgba(14,165,164,.16));box-shadow:0 10px 26px rgba(124,58,237,.35),inset 0 1px 0 rgba(255,255,255,.14);cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;transition:transform .3s,box-shadow .3s,border-color .3s;padding:0}
-.burger:hover{transform:translateY(-2px);border-color:rgba(45,212,191,.6);box-shadow:0 14px 32px rgba(124,58,237,.45),0 0 18px rgba(45,212,191,.25),inset 0 1px 0 rgba(255,255,255,.16)}
-.burger span{display:block;width:21px;height:2.4px;border-radius:3px;background:linear-gradient(90deg,#E9D5FF,#5EEAD4);transition:transform .4s cubic-bezier(.22,.61,.36,1),opacity .25s,width .3s}
-.burger span:nth-child(2){width:15px;margin-right:6px}
-.burger.open span:nth-child(1){transform:translateY(7.4px) rotate(45deg)}
-.burger.open span:nth-child(2){opacity:0;width:21px;margin-right:0}
-.burger.open span:nth-child(3){transform:translateY(-7.4px) rotate(-45deg)}
+.shell{position:relative;z-index:2;display:grid;grid-template-columns:264px 1fr;min-height:100vh}
+.side{position:sticky;top:0;height:100vh;padding:34px 22px;background:#08080A;border-right:1px solid var(--line);display:flex;flex-direction:column;gap:4px}
 .side .brand{display:flex;gap:14px;align-items:center;padding:2px 8px 28px;border-bottom:1px solid var(--line);margin-bottom:22px}
 .side .brand .logo-badge{width:44px;height:44px;border-radius:12px}
 .side h2{margin:0;font-size:14px;letter-spacing:.2em;text-transform:uppercase;font-weight:700;background:linear-gradient(92deg,#FFFFFF 0%,#E9D5FF 30%,#C084FC 55%,#5EEAD4 85%,#FFFFFF 100%);background-size:200% 100%;-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;color:transparent;animation:nameRevealSide .9s cubic-bezier(.22,.61,.36,1) both,nameFlow 8s ease-in-out 1s infinite}
@@ -753,12 +707,7 @@ a{color:var(--teal)}
 .navbtn.on{color:#C084FC;border-left-color:var(--violet);background:linear-gradient(90deg,rgba(138,59,195,.18),rgba(45,212,191,.04) 70%,transparent);padding-left:22px}
 .side .spacer{flex:1}
 .side .who{font-size:12px;color:var(--muted);padding:16px 10px 8px;border-top:1px solid var(--line);line-height:1.6}
-.main{padding:72px clamp(32px,5vw,96px) 120px;max-width:1760px;width:100%;margin:0 auto;min-width:0;flex:1 1 auto}
-.grid>*{min-width:0}
-.card,.glass,.stat,.titem{overflow-wrap:break-word}
-#bgCanvas{position:fixed;inset:0;width:100%;height:100%;z-index:0;pointer-events:none;opacity:0;transition:opacity 1.6s ease}
-body.webgl-on #bgCanvas{opacity:.62}
-body.webgl-on .blob{display:none}
+.main{padding:64px clamp(24px,5vw,72px) 120px;max-width:1500px;width:100%;margin:0 auto}
 .page{animation:pageIn .6s cubic-bezier(.22,.61,.36,1) both}
 .hidden{display:none!important}
 @keyframes pageIn{from{opacity:0;transform:translateY(16px)}to{opacity:1;transform:none}}
@@ -769,11 +718,8 @@ body.webgl-on .blob{display:none}
 .hero-card h3{margin:0 0 10px;font-size:clamp(32px,3.2vw,44px);font-weight:450;letter-spacing:-.015em;position:relative;z-index:1;animation:heroReveal 1s .1s cubic-bezier(.22,.61,.36,1) both}
 .pagehead{animation:fadeRise .65s cubic-bezier(.22,.61,.36,1) both}
 .hero-card p{margin:4px 0;color:#C9C9D1;position:relative;z-index:1}
-.marquee{overflow:hidden;border-top:1px solid var(--line);border-bottom:1px solid var(--line);margin:28px 0 6px;padding:13px 0;white-space:nowrap;max-width:100%}
+.marquee{overflow:hidden;border-top:1px solid var(--line);border-bottom:1px solid var(--line);margin:28px 0 6px;padding:13px 0;white-space:nowrap}
 .marquee-track{display:inline-block;animation:marq 30s linear infinite;font-size:11px;letter-spacing:.32em;text-transform:uppercase;color:var(--faint)}
-.marquee:hover .marquee-track{animation-play-state:paused}
-.mq-item{background:none;border:0;color:inherit;font:inherit;letter-spacing:inherit;text-transform:inherit;cursor:pointer;padding:4px 8px;border-radius:8px;transition:color .25s,background .25s}
-.mq-item:hover{color:#C084FC;background:rgba(168,85,247,.14)}
 @keyframes marq{from{transform:translateX(0)}to{transform:translateX(-50%)}}
 .grid{display:grid;gap:28px}
 .g4{grid-template-columns:repeat(auto-fit,minmax(205px,1fr))}
@@ -784,9 +730,7 @@ body.webgl-on .blob{display:none}
 .stat:hover{border-color:rgba(168,85,247,.55);transform:translateY(-5px);box-shadow:0 18px 40px rgba(0,0,0,.45),0 0 0 1px rgba(168,85,247,.25)}
 .grid>.stat:nth-child(1){animation-delay:.05s}.grid>.stat:nth-child(2){animation-delay:.13s}.grid>.stat:nth-child(3){animation-delay:.21s}.grid>.stat:nth-child(4){animation-delay:.29s}.grid>.stat:nth-child(5){animation-delay:.37s}.grid>.stat:nth-child(6){animation-delay:.45s}
 .stat-num{position:absolute;top:18px;right:24px;font-size:62px;font-weight:300;color:rgba(255,255,255,.10);line-height:1;font-family:var(--sans)}
-.stat b{font-size:54px;display:block;line-height:1.05;font-weight:400;position:relative;z-index:1}
-.stat::after{content:"";position:absolute;top:0;left:32px;right:32px;height:2px;border-radius:2px;background:linear-gradient(90deg,var(--violet2),var(--teal));opacity:.75}
-.glass{background:linear-gradient(180deg,rgba(255,255,255,.04),rgba(255,255,255,0) 46%),var(--panel)}
+.stat b{font-size:46px;display:block;line-height:1.05;font-weight:400;position:relative;z-index:1}
 .stat span{font-size:11px;letter-spacing:.18em;text-transform:uppercase;color:var(--muted);font-weight:650;position:relative;z-index:1;margin-top:8px}
 .s-teal b{color:var(--teal)} .s-blue b{color:#93C5FD} .s-orange b{color:var(--amber)} .s-pink b{color:var(--red)} .s-violet b{color:#C084FC} .s-cyan b{color:#67E8F9}
 .card{padding:40px;margin:28px 0;border-radius:22px;box-shadow:inset 0 1px 0 rgba(255,255,255,.06)}
@@ -862,7 +806,7 @@ tr:hover td{background:rgba(138,59,195,.05)}
 @keyframes eq{0%,100%{height:9px}50%{height:32px}}
 .bottomnav{display:none}
 /* ---------- Patients split view ---------- */
-.split{display:grid;grid-template-columns:minmax(280px,36%) minmax(0,1fr);gap:28px;align-items:start}
+.split{display:grid;grid-template-columns:minmax(300px,38%) 1fr;gap:24px;align-items:start}
 .plist-panel{position:sticky;top:24px;max-height:calc(100vh - 48px);display:flex;flex-direction:column;padding:24px;border-radius:20px}
 .plist-scroll{overflow-y:auto;margin:6px -6px 0;padding:2px 6px 6px;min-height:120px}
 .prow{display:flex;gap:13px;align-items:center;width:100%;text-align:left;background:transparent;border:1px solid transparent;border-radius:16px;padding:13px 13px;cursor:pointer;color:var(--ink);font-family:var(--sans);transition:border-color .3s,background .3s,transform .3s;min-height:64px}
@@ -902,9 +846,7 @@ img.preview{max-width:100%;border-radius:16px;margin:10px 0;border:1px solid var
 canvas.chart{width:100%;height:220px}
 details summary{color:#C084FC}
 @media(max-width:900px){
- .shell{display:block}.side{display:none}.main{padding:30px 18px 120px}
- .shell.nav-open .side{display:flex;position:fixed;left:0;top:0;z-index:90;width:272px;flex-basis:272px;box-shadow:30px 0 80px rgba(0,0,0,.6);opacity:1}
- .topbar{margin:-8px 0 6px}
+ .shell{grid-template-columns:1fr}.side{display:none}.main{padding:30px 18px 120px}
  .authsplit{grid-template-columns:1fr;min-height:auto}
  .authhero{padding:44px 24px 30px;gap:28px}
  .authside{padding:34px 22px 60px}
@@ -928,36 +870,7 @@ details summary{color:#C084FC}
 @media (prefers-reduced-motion:reduce){
  *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}
 }
-
-/* ===== V6 FIT FIX: chhoti laptop screen par sab fit, kuch kata nahi ===== */
-#statGrid{grid-template-columns:repeat(6,1fr);gap:16px}
-@media(max-width:1500px){#statGrid{grid-template-columns:repeat(3,1fr)}}
-@media(max-width:640px){#statGrid{grid-template-columns:repeat(2,1fr)}}
-.hero-card{padding:30px 36px}
-.hero-card h3{background:none;-webkit-background-clip:border-box;background-clip:border-box;-webkit-text-fill-color:#FFFFFF;color:#FFFFFF}
-.side{display:none!important}
-.menu-div{height:1px;background:var(--line2);margin:8px 4px}
-.menu-who{padding:6px 14px 2px;font-size:12.5px;color:var(--muted)}
-.navmenu{position:absolute;top:calc(100% + 6px);left:0;z-index:300;min-width:260px;background:rgba(13,13,17,.98);border:1px solid var(--line2);border-radius:18px;padding:10px;box-shadow:0 30px 60px -12px rgba(0,0,0,.75);display:grid;gap:2px}
-.navmenu.hidden{display:none}
-.navmenu button{display:flex;align-items:center;gap:12px;width:100%;text-align:left;background:transparent;border:0;border-radius:12px;padding:12px 14px;color:var(--ink);font:600 13px var(--sans);letter-spacing:.08em;text-transform:uppercase;cursor:pointer}
-.navmenu button:hover{background:rgba(168,85,247,.15)}
-.navmenu button svg{width:19px;height:19px;flex:0 0 auto}
-body.light .navmenu{background:#FFFFFF}
-.burger.open span:nth-child(1){transform:none}
-.burger.open span:nth-child(2){opacity:1}
-.burger.open span:nth-child(3){transform:none}
-.hero-card h3{font-size:clamp(28px,2.6vw,38px)}
-.authhero{padding:44px 56px;gap:30px}
-.authhero h1{font-size:clamp(32px,3.6vw,54px)}
-.authwrap{padding-bottom:34px}
-@media(max-height:850px) and (min-width:901px){
- .authhero{padding:24px 44px;gap:16px}
- .authhero h1{font-size:38px;margin-bottom:14px}
- .authside{padding-top:20px;padding-bottom:20px}
-}
 </style></head><body>
-<canvas id="bgCanvas" aria-hidden="true"></canvas>
 <div class="blob b1"></div><div class="blob b2"></div><div class="blob b3"></div><div class="blob b4"></div>
 
 <!-- ================= AUTH ================= -->
@@ -1023,8 +936,7 @@ body.light .navmenu{background:#FFFFFF}
      <div><label>Password</label><input id="r_pw" type="password"></div>
     </div>
     <p class="muted small" style="margin:6px 0 0">Password must have 2 capital letters, 2 small letters, 2 numbers and 2 special characters (like @ # $)</p>
-    <button class="btn" id="regBtn" onclick="register()">Create Account</button>
-    <div class="ok" id="regOk" style="font-size:15.5px"></div>
+    <button class="btn" onclick="register()">Create Account</button>
    </div>
   </div>
    </div>
@@ -1035,7 +947,7 @@ body.light .navmenu{background:#FFFFFF}
 <!-- ================= APP ================= -->
 <div id="appView" class="shell hidden">
  <aside class="side">
-  <div class="brand"><div class="logo-badge" id="brandLogoBox"><svg width="26" height="26" viewBox="0 0 24 24" fill="none"><path d="M12 21s-7.5-4.9-9.7-9.2C.7 8.6 2.6 5 6.1 5c2 0 3.4 1.1 4.2 2.4l1.7 2.6 1.7-2.6C14.5 6.1 15.9 5 17.9 5c3.5 0 5.4 3.6 3.8 6.8C19.5 16.1 12 21 12 21z" fill="#fff"/><path d="M4 12h4l2-4 3 7 2-3h5" stroke="#0f766e" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+  <div class="brand"><div class="logo-badge"><svg width="26" height="26" viewBox="0 0 24 24" fill="none"><path d="M12 21s-7.5-4.9-9.7-9.2C.7 8.6 2.6 5 6.1 5c2 0 3.4 1.1 4.2 2.4l1.7 2.6 1.7-2.6C14.5 6.1 15.9 5 17.9 5c3.5 0 5.4 3.6 3.8 6.8C19.5 16.1 12 21 12 21z" fill="#fff"/><path d="M4 12h4l2-4 3 7 2-3h5" stroke="#0f766e" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
   <div><h2>Voice AI Care</h2><small>Care, on time</small></div></div>
   <div id="sideNav"></div>
   <div class="spacer"></div>
@@ -1046,12 +958,11 @@ body.light .navmenu{background:#FFFFFF}
  </aside>
 
  <main class="main">
-  <div class="topbar"><button class="burger" id="navToggle" onclick="toggleNav(event)" aria-label="Open or close menu"><span></span><span></span><span></span></button><div id="navMenu" class="navmenu hidden"></div><span class="topbar-title">Voice AI Care</span><div class="gsearch"><input id="globalSearch" placeholder="Search patients — name, ID or mobile… ( press / )" oninput="globalSearchGo()" onfocus="globalSearchGo()" autocomplete="off"><div id="globalResults" class="gresults hidden"></div></div><button class="themebtn" id="themeBtn" onclick="toggleTheme()" aria-label="Light or dark theme" title="Light / dark theme"><svg id="themeIconSun" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M2 12h2m16 0h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg><svg id="themeIconMoon" class="hidden" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></button></div>
   <!-- DASHBOARD -->
   <section id="page-dashboard" class="page">
-    <div class="hero-card silk"><span class="eyebrow violet" style="position:relative;z-index:1">Dashboard · Today</span><div style="display:flex;gap:18px;align-items:center;position:relative;z-index:1"><img id="heroLogo" class="hidden" alt="Hospital logo" style="width:74px;height:74px;object-fit:cover;border-radius:20px;border:2px solid rgba(255,255,255,.35);flex:0 0 auto"><div><h3 id="hospName">Hospital</h3><p id="hospLine"></p></div></div><p class="small" style="opacity:.9;position:relative;z-index:1">Today at a glance — messages, calls, follow-ups and alerts.</p><button class="btn small" style="position:relative;z-index:1" onclick="printToday()">Print Today's List</button></div>
-    <div class="marquee"><div class="marquee-track"><button class="mq-item" onclick="showPage('messages')">Medicine Reminders</button> · <button class="mq-item" onclick="showPage('patients')">Follow-up Care</button> · <button class="mq-item" onclick="showPage('alerts')">Report Alerts</button> · <button class="mq-item" onclick="showPage('calls')">Voice Calls</button> · <button class="mq-item" onclick="showPage('alerts')">Red Alerts Only When Needed</button> · <button class="mq-item" onclick="showPage('messages')">Medicine Reminders</button> · <button class="mq-item" onclick="showPage('patients')">Follow-up Care</button> · <button class="mq-item" onclick="showPage('alerts')">Report Alerts</button> · <button class="mq-item" onclick="showPage('calls')">Voice Calls</button> · <button class="mq-item" onclick="showPage('alerts')">Red Alerts Only When Needed</button> · </div></div>
-    <div class="grid g4 is-loading" id="statGrid" style="margin-top:18px">
+    <div class="hero-card silk"><span class="eyebrow violet" style="position:relative;z-index:1">Dashboard · Today</span><h3 id="hospName">Hospital</h3><p id="hospLine"></p><p class="small" style="opacity:.9">Today at a glance — messages, calls, follow-ups and alerts.</p></div>
+    <div class="marquee"><div class="marquee-track">Medicine Reminders &nbsp;·&nbsp; Follow-up Care &nbsp;·&nbsp; Report Alerts &nbsp;·&nbsp; Voice Calls &nbsp;·&nbsp; Red Alerts Only When Needed &nbsp;·&nbsp; Medicine Reminders &nbsp;·&nbsp; Follow-up Care &nbsp;·&nbsp; Report Alerts &nbsp;·&nbsp; Voice Calls &nbsp;·&nbsp; Red Alerts Only When Needed &nbsp;·&nbsp;</div></div>
+    <div class="grid g4" style="margin-top:18px">
       <div class="stat s-teal"><i class="stat-num">01</i><b id="stPatients">0</b><span>Total Patients</span></div>
       <div class="stat s-blue"><i class="stat-num">02</i><b id="stMsg">0</b><span>Messages Today</span></div>
       <div class="stat s-cyan"><i class="stat-num">03</i><b id="stReplies">0</b><span>Patient Replies Today</span></div>
@@ -1205,14 +1116,6 @@ body.light .navmenu{background:#FFFFFF}
   <!-- SETTINGS -->
   <section id="page-settings" class="page hidden">
     <div class="pagehead"><div><span class="eyebrow">Settings</span><h2>Settings</h2><p>Real SMS and calling provider keys. Without keys, everything stays clearly Simulated / Browser Test.</p></div></div>
-    <div class="glass card"><h3>Hospital Logo — apna photo/logo lagao</h3>
-      <p class="muted small">Logo dashboard pe bade naam ke saath aur side me dikhega. Photo chhoti karke save hoti hai.</p>
-      <img id="logoPreview" class="hidden" alt="Logo preview" style="width:84px;height:84px;object-fit:cover;border-radius:18px;border:1px solid var(--line2);margin:8px 0">
-      <label>Logo photo chuno</label><input type="file" id="logoFile" accept="image/*" onchange="logoPicked()">
-      <div class="err" id="logoErr"></div><div class="ok" id="logoOk"></div>
-      <button class="btn small" onclick="saveLogo()">Save Logo</button>
-      <button class="btn small alt" onclick="removeLogo()">Remove Logo</button>
-    </div>
     <div class="glass card"><h3>Real SMS — Twilio</h3>
       <div class="fgrid">
         <div><label>Provider</label><input id="set_sms_provider" placeholder="Twilio"></div>
@@ -1280,14 +1183,13 @@ function doctorPasswordError(pw){pw=pw||'';let counts=[[(pw.match(/[A-Z]/g)||[])
 async function firstRunCheck(){try{let r=await (await fetch('/api/status')).json();showAuth('doctor');if(!r.has_hospital){$('authSub').textContent='No account yet — create your hospital account below, then login here. You will add your own staff and patients after login.'}}catch(e){}}
 async function doctorLogin(){try{await api('/api/login/doctor','POST',{hospital_id:$('d_hid').value,password:$('d_pw').value});enterApp()}catch(e){err('authErr',e.message)}}
 async function staffLogin(){try{await api('/api/login/staff','POST',{staff_id:$('s_sid').value.trim(),password:$('s_pw').value});enterApp()}catch(e){err('authErr',e.message)}}
-async function register(){let pwErr=doctorPasswordError($('r_pw').value);if(pwErr){err('authErr',pwErr);$('authErr').scrollIntoView({behavior:'smooth',block:'center'});return}let btn=$('regBtn');btn.disabled=true;btn.textContent='Creating account…';try{let hid=$('r_hid').value.trim();await api('/api/register','POST',{name:$('r_name').value,address:$('r_address').value,hospital_id:hid,mobile:$('r_mobile').value,email:$('r_email').value,password:$('r_pw').value});$('authEyebrow').textContent='Welcome back';$('authTitle').textContent='Login to your hospital';$('authSub').textContent='Doctor and staff have separate logins. Staff never needs the doctor password.';$('d_hid').value=hid;['r_name','r_address','r_hid','r_mobile','r_email','r_pw'].forEach(i=>{$(i).value=''});okbox('regOk','✓ Account created successfully!');okbox('authOk','✓ Account created successfully! Now login here — your Hospital ID is already filled in, just enter your password.');showAuth('doctor');setTimeout(()=>{$('authOk').scrollIntoView({behavior:'smooth',block:'center'})},80);setTimeout(()=>$('d_pw').focus(),650)}catch(e){err('authErr',e.message);$('authErr').scrollIntoView({behavior:'smooth',block:'center'})}finally{btn.disabled=false;btn.textContent='Create Account'}}
+async function register(){let pwErr=doctorPasswordError($('r_pw').value);if(pwErr){err('authErr',pwErr);return}try{await api('/api/register','POST',{name:$('r_name').value,address:$('r_address').value,hospital_id:$('r_hid').value,mobile:$('r_mobile').value,email:$('r_email').value,password:$('r_pw').value});$('authEyebrow').textContent='Welcome back';$('authTitle').textContent='Login to your hospital';$('authSub').textContent='Doctor and staff have separate logins. Staff never needs the doctor password.';okbox('authOk','Account created. Now login as Doctor.');showAuth('doctor')}catch(e){err('authErr',e.message)}}
 async function forgotReq(){try{let d=await api('/api/forgot/request','POST',{identifier:$('f_id').value});okbox('authOk',d.message)}catch(e){err('authErr',e.message)}}
 async function forgotReset(){let pwErr=doctorPasswordError($('f_pw').value);if(pwErr){err('authErr',pwErr);return}try{await api('/api/forgot/reset','POST',{identifier:$('f_id').value,otp:$('f_otp').value,new_password:$('f_pw').value});okbox('authOk','Password changed. Login now.');showAuth('doctor')}catch(e){err('authErr',e.message)}}
 async function logout(){try{await api('/api/logout','POST',{})}catch(e){} location.reload()}
 function buildNav(){
   let items=NAV.filter(n=>!(n[0]==='staff'&&ME.role!=='Doctor'));
   $('sideNav').innerHTML=items.map(n=>'<button class="navbtn" data-nav="'+n[0]+'" onclick="showPage(\''+n[0]+'\')">'+icon(n[2])+esc(n[1])+(n[0]==='alerts'?'<span class="navbadge hidden" id="alertBadge">0</span>':'')+'</button>').join('');
-  let nm=$('navMenu');if(nm)nm.innerHTML=items.map(n=>'<button onclick="showPage(\''+n[0]+'\')">'+icon(n[2])+esc(n[1])+'</button>').join('')+'<div class="menu-div"></div><div class="menu-who" id="menuWho"></div><button onclick="installApp()">'+icon('M12 3v12m0 0 4-4m-4 4-4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2')+'Install App</button><button onclick="logout()">'+icon('M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9')+'Logout</button>';
   $('bottomNav').innerHTML=items.map(n=>'<button data-nav="'+n[0]+'" onclick="showPage(\''+n[0]+'\')">'+icon(n[2],20)+esc(n[1])+'</button>').join('');
 }
 function updateAlertBadge(n){let b=$('alertBadge');if(!b)return;b.textContent=n;b.classList.toggle('hidden',!n)}
@@ -1295,9 +1197,7 @@ async function enterApp(){
   ME=await api('/api/me');
   $('authView').classList.add('hidden');$('appView').classList.remove('hidden');
   buildNav();
-  try{let st=await api('/api/settings');if(st.settings&&st.settings.hospital_logo)applyLogo(st.settings.hospital_logo)}catch(e){}
   $('sideWho').textContent='Logged in: '+ME.who+' ('+ME.role+')';
-  let mw=$('menuWho');if(mw)mw.textContent='Logged in: '+ME.who+' ('+ME.role+')';
   $('hospName').textContent=ME.hospital.name;
   $('hospLine').textContent=ME.hospital.address+' · '+ME.hospital.mobile+' · ID: '+ME.hospital.hospital_id;
   addTime();autoFu();await loadPatients();
@@ -1306,13 +1206,7 @@ async function enterApp(){
   showPage('dashboard');
 }
 const PAGES=['dashboard','patients','addpatient','messages','calls','alerts','staff','activity','settings'];
-function toggleNav(ev){
-  if(ev)ev.stopPropagation();
-  let m=$('navMenu');if(m)m.classList.toggle('hidden');
-}
-document.addEventListener('click',e=>{let m=$('navMenu');if(m&&!m.classList.contains('hidden')&&!e.target.closest('.topbar'))m.classList.add('hidden');});
 function showPage(p){
-  let m=$('navMenu');if(m)m.classList.add('hidden');
   if(p==='patient')p='patients';
   PAGES.forEach(x=>$('page-'+x).classList.toggle('hidden',x!==p));
   document.querySelectorAll('[data-nav]').forEach(b=>b.classList.toggle('on',b.dataset.nav===p||(p==='addpatient'&&b.dataset.nav==='patients')||(p==='patient'&&b.dataset.nav==='patients')));
@@ -1332,88 +1226,6 @@ async function loadDash(){
   let s=await api('/api/summaries');
   $('summaryList').innerHTML=s.summaries.length?s.summaries.map(x=>'<div class="titem">'+esc(x.text)+'<br><small class="muted">'+esc(x.created_at)+'</small></div>').join(''):'No summaries yet.';
   drawChart(d.chart||[]);
-  let sg=$('statGrid');if(sg)sg.classList.remove('is-loading');
-}
-/* ---------- Theme (dark / light) ---------- */
-function applyTheme(light){
-  document.body.classList.toggle('light',!!light);
-  let s=$('themeIconSun'),m=$('themeIconMoon');if(s)s.classList.toggle('hidden',!!light);if(m)m.classList.toggle('hidden',!light);
-}
-function toggleTheme(){
-  let light=!document.body.classList.contains('light');applyTheme(light);
-  try{localStorage.setItem('vac-theme',light?'light':'dark')}catch(e){}
-}
-/* ---------- Global patient search ---------- */
-async function globalSearchGo(){
-  let inp=$('globalSearch'),box=$('globalResults');if(!inp||!box)return;
-  let q=inp.value.trim().toLowerCase();
-  if(!q){box.classList.add('hidden');box.innerHTML='';return}
-  if(!PATIENTS.length){try{let d=await api('/api/patients');PATIENTS=d.patients||[]}catch(e){}}
-  let list=PATIENTS.filter(p=>((p.patient_id||'')+' '+(p.name||'')+' '+(p.mobile||'')+' '+(p.disease||'')).toLowerCase().indexOf(q)>=0).slice(0,7);
-  if(!list.length){box.innerHTML='<div style="padding:13px 15px" class="muted small">Koi patient nahi mila.</div>';box.classList.remove('hidden');return}
-  box.innerHTML=list.map(p=>'<button onclick="openFromSearch('+p.id+')"><span class="avatar" style="width:34px;height:34px;font-size:12px">'+initials(p.name)+'</span><span style="flex:1;min-width:0"><b>'+esc(p.name)+'</b><br><small class="muted">'+esc(p.patient_id)+' · '+esc(p.disease||'')+'</small></span></button>').join('');
-  box.classList.remove('hidden');
-}
-function openFromSearch(id){
-  let box=$('globalResults');if(box)box.classList.add('hidden');let inp=$('globalSearch');if(inp)inp.value='';
-  showPage('patients');selectPatient(id);
-}
-document.addEventListener('click',e=>{let w=document.querySelector('.gsearch');if(w&&!w.contains(e.target)){let b=$('globalResults');if(b)b.classList.add('hidden')}});
-document.addEventListener('keydown',e=>{
-  if((e.key==='/'||((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'))&&!/input|textarea|select/i.test(document.activeElement.tagName)){
-    let app=$('appView');if(app&&!app.classList.contains('hidden')){e.preventDefault();let s=$('globalSearch');if(s)s.focus()}
-  }
-});
-/* ---------- Print ---------- */
-function printToday(){
-  let pa=$('printArea');if(!pa)return;
-  pa.innerHTML='<h1>'+esc($('hospName').textContent)+'</h1><p>'+esc($('hospLine').textContent)+'</p><p>Aaj ki list — '+new Date().toLocaleDateString('en-IN',{weekday:'long',day:'numeric',month:'long',year:'numeric'})+'</p>'
-  +'<h2>Messages Going Today</h2>'+$('todayMsgs').innerHTML
-  +'<h2>Red Alerts</h2>'+$('alertList').innerHTML;
-  window.print();
-}
-function printPatient(){
-  if(!CURPAT||!CURPAT.patient)return;let p=CURPAT.patient;let pa=$('printArea');if(!pa)return;
-  pa.innerHTML='<h1>'+esc(p.name)+' ('+esc(p.patient_id)+')</h1><p>'+esc($('hospName').textContent)+' · '+esc($('hospLine').textContent)+'</p>'
-  +'<p>Age '+p.age+' · '+esc(p.gender)+' · Mobile '+esc(p.mobile)+'<br>Disease: '+esc(p.disease||'—')+' · Language: '+esc(p.language)+'<br>Medicine times: '+esc((p.medicine_times||[]).join(', ')||'—')+' · Till: '+esc(p.medicine_end||'—')+'<br>Follow-up: '+esc((p.followup_at||'—').replace('T',' '))+'</p>'
-  +'<h2>Saved Summaries</h2>'+(CURPAT.summaries&&CURPAT.summaries.length?CURPAT.summaries.map(x=>'<div class="titem">'+esc(x.text)+'</div>').join(''):'<p>—</p>');
-  window.print();
-}
-/* ---------- Hospital logo ---------- */
-let LOGO_DATA=null,BRAND_DEFAULT=null;
-function applyLogo(url){
-  let box=$('brandLogoBox');
-  if(box&&BRAND_DEFAULT===null)BRAND_DEFAULT=box.innerHTML;
-  if(url){
-    if(box)box.innerHTML='<img src="'+url+'" alt="Hospital logo" style="width:100%;height:100%;object-fit:cover;border-radius:inherit">';
-    let h=$('heroLogo');if(h){h.src=url;h.classList.remove('hidden')}
-    let pv=$('logoPreview');if(pv){pv.src=url;pv.classList.remove('hidden')}
-  }else{
-    if(box&&BRAND_DEFAULT!==null)box.innerHTML=BRAND_DEFAULT;
-    let h=$('heroLogo');if(h)h.classList.add('hidden');
-    let pv=$('logoPreview');if(pv)pv.classList.add('hidden');
-  }
-}
-function logoPicked(){
-  err('logoErr','');okbox('logoOk','');
-  let f=$('logoFile').files[0];if(!f)return;
-  let img=new Image();
-  img.onload=function(){
-    let c=document.createElement('canvas');let s=Math.min(1,256/Math.max(img.width,img.height));c.width=Math.round(img.width*s);c.height=Math.round(img.height*s);
-    c.getContext('2d').drawImage(img,0,0,c.width,c.height);
-    LOGO_DATA=c.toDataURL('image/png');
-    let pv=$('logoPreview');pv.src=LOGO_DATA;pv.classList.remove('hidden');
-    URL.revokeObjectURL(img.src);
-  };
-  img.onerror=function(){err('logoErr','This photo could not be opened — please try another one.')};
-  img.src=URL.createObjectURL(f);
-}
-async function saveLogo(){
-  if(LOGO_DATA===null){err('logoErr','Choose a photo first, then press Save.');return}
-  try{await api('/api/settings','POST',{hospital_logo:LOGO_DATA});applyLogo(LOGO_DATA);LOGO_DATA=null;okbox('logoOk','✓ Logo saved — it is now showing on the dashboard.')}catch(e){err('logoErr',e.message)}
-}
-async function removeLogo(){
-  try{await api('/api/settings','POST',{hospital_logo:''});LOGO_DATA=null;applyLogo('');okbox('logoOk','Logo hata diya.')}catch(e){err('logoErr',e.message)}
 }
 function drawChart(data){
   let cv=$('chartCanvas');if(!cv)return;let ctx=cv.getContext('2d');ctx.clearRect(0,0,cv.width,cv.height);
@@ -1474,7 +1286,7 @@ function renderPatient(){
   let activeAlerts=CURPAT.alerts.filter(a=>!a.resolved).length;
   $('patHeader').innerHTML='<div class="rowflex"><div class="avatar" style="width:72px;height:72px;font-size:26px">'+initials(p.name)+'</div><div style="flex:1;min-width:220px"><span class="eyebrow">Patient</span><h2 class="serif" style="margin:0 0 8px;font-size:34px;line-height:1.15">'+esc(p.name)+'</h2><span class="pid-label">'+esc(p.patient_id)+'</span> <span class="badge grey">'+esc(p.disease||'—')+'</span> <span class="badge">'+esc(p.language)+'</span> <span class="badge '+(p.consent?'green':'amber')+'">'+(p.consent?'Consent: Yes':'Consent: Not recorded')+'</span>'+(p.messages_off?' <span class="badge red">Messages OFF</span>':'')+'<div class="muted small" style="margin-top:8px">Age '+p.age+' · '+esc(p.gender)+' · Mobile '+esc(p.mobile)+'<br>Follow-up: '+esc((p.followup_at||'—').replace('T',' '))+'</div></div></div>'
   +'<div class="qstats"><div class="qstat"><b style="color:var(--teal)">'+((p.medicine_times||[]).length)+'</b><span>Medicine Times / Day</span></div><div class="qstat"><b style="color:#93C5FD">'+sentCount+'</b><span>Messages Sent</span></div><div class="qstat"><b style="color:#C084FC">'+CURPAT.calls.length+'</b><span>Calls Done</span></div><div class="qstat"><b style="color:var(--red)">'+activeAlerts+'</b><span>Active Alerts</span></div></div>'
-  +'<div style="margin-top:18px"><button class="btn violet" onclick="startCallFor('+p.id+')">Call Patient</button><button class="btn" onclick="goSendMessage('+p.id+')">Send Message</button><button class="btn alt" onclick="CURTAB=\'edit\';renderPatient()">Edit</button><button class="btn alt" onclick="printPatient()">Print Summary</button><button class="btn red" onclick="stopAll('+p.id+')">Stop All Messages</button></div>';
+  +'<div style="margin-top:18px"><button class="btn violet" onclick="startCallFor('+p.id+')">Call Patient</button><button class="btn" onclick="goSendMessage('+p.id+')">Send Message</button><button class="btn alt" onclick="CURTAB=\'edit\';renderPatient()">Edit</button><button class="btn red" onclick="stopAll('+p.id+')">Stop All Messages</button></div>';
   let tabs=[['overview','Overview'],['medicine','Medicine'],['messages','Messages'],['calls','Calls'],['reports','Test Results'],['edit','Edit']];
   $('patTabs').innerHTML=tabs.map(t=>'<div class="ptab '+(CURTAB===t[0]?'on':'')+'" onclick="CURTAB=\''+t[0]+'\';renderPatient()">'+t[1]+'</div>').join('');
   let b=$('patTabBody');
@@ -1691,7 +1503,6 @@ async function loadAct(){let d=await api('/api/activity');$('actList').innerHTML
 async function loadSettings(){
   let d=await api('/api/settings');let s=d.settings||{};
   ['sms_provider','sms_sid','sms_token','sms_from','call_provider','call_sid','call_token','call_from'].forEach(k=>{let el=$('set_'+k);if(el&&s[k])el.value=s[k]});
-  if(s.hospital_logo)applyLogo(s.hospital_logo);
 }
 async function saveSettings(){
   let body={};['sms_provider','sms_sid','sms_token','sms_from','call_provider','call_sid','call_token','call_from'].forEach(k=>{body[k]=$('set_'+k).value});
@@ -1712,38 +1523,10 @@ let _ti=0;setInterval(()=>{let el=$('tagline');if(!el||$('authView').classList.c
 let _deferredInstall=null;
 window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();_deferredInstall=e;let b=$('installBtn');if(b)b.classList.remove('hidden');let h=$('installHint');if(h)h.classList.add('hidden')});
 async function installApp(){if(!_deferredInstall){alert('Install as app: browser menu → Add to Home Screen');return}_deferredInstall.prompt();try{await _deferredInstall.userChoice}catch(e){}_deferredInstall=null;let b=$('installBtn');if(b)b.classList.add('hidden')}
-if('serviceWorker' in navigator){window.addEventListener('load',()=>{navigator.serviceWorker.register('/sw.js').then(r=>r.update()).catch(()=>{});let _rl=false;navigator.serviceWorker.addEventListener('controllerchange',()=>{if(_rl)return;_rl=true;location.reload();});});}
-/* ---- Flowing colour background (WebGL, Comn-Studio style; halka version) ---- */
-(function(){
-  if(window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches)return;
-  let cv=document.getElementById('bgCanvas');if(!cv)return;
-  let gl=cv.getContext('webgl',{antialias:false,depth:false,alpha:false,powerPreference:'low-power'});
-  if(!gl)return;
-  let VS='attribute vec2 p;void main(){gl_Position=vec4(p,0.,1.);}';
-  let FS='precision highp float;uniform vec2 R;uniform float T;'
-  +'vec3 perm(vec3 x){return mod(((x*34.)+1.)*x,289.);}'
-  +'float sn(vec2 v){const vec4 C=vec4(.211324865405187,.366025403784439,-.577350269189626,.024390243902439);vec2 i=floor(v+dot(v,C.yy));vec2 x0=v-i+dot(i,C.xx);vec2 i1=(x0.x>x0.y)?vec2(1.,0.):vec2(0.,1.);vec4 x12=x0.xyxy+C.xxzz;x12.xy-=i1;i=mod(i,289.);vec3 p=perm(perm(i.y+vec3(0.,i1.y,1.))+i.x+vec3(0.,i1.x,1.));vec3 m=max(.5-vec3(dot(x0,x0),dot(x12.xy,x12.xy),dot(x12.zw,x12.zw)),0.);m=m*m;m=m*m;vec3 x=2.*fract(p*C.www)-1.;vec3 h=abs(x)-.5;vec3 ox=floor(x+.5);vec3 a0=x-ox;m*=1.79284291400159-.85373472095314*(a0*a0+h*h);vec3 g;g.x=a0.x*x0.x+h.x*x0.y;g.yz=a0.yz*x12.xz+h.yz*x12.yw;return 130.*dot(m,g);}'
-  +'void main(){vec2 st=gl_FragCoord.xy/R;st.x*=R.x/R.y;float t=T*.07;vec2 pos=st*.55;float df=sn(pos+t*.4);vec2 warp=vec2(sn(pos+df+vec2(1.7,9.2)+t*.3),sn(pos+df+vec2(8.3,2.8)-t*.25));float n=sn(pos+warp*1.3-t*.2)*.5+.5;n=pow(n,1.35);'
-  +'vec3 base=vec3(.023,.02,.045);vec3 deep=vec3(.13,.03,.30);vec3 violet=vec3(.50,.20,.85);vec3 teal=vec3(.02,.45,.42);'
-  +'vec3 col=mix(base,deep,smoothstep(.05,.45,n));col=mix(col,violet,smoothstep(.45,.75,n)*.8);col=mix(col,teal,smoothstep(.72,.97,n)*.55);'
-  +'vec2 q=gl_FragCoord.xy/R-.5;col*=1.-length(q)*.55;gl_FragColor=vec4(col,1.);}';
-  function sh(tp,src){let s=gl.createShader(tp);gl.shaderSource(s,src);gl.compileShader(s);return gl.getShaderParameter(s,gl.COMPILE_STATUS)?s:null}
-  let vs=sh(gl.VERTEX_SHADER,VS),fs=sh(gl.FRAGMENT_SHADER,FS);if(!vs||!fs)return;
-  let pr=gl.createProgram();gl.attachShader(pr,vs);gl.attachShader(pr,fs);gl.linkProgram(pr);if(!gl.getProgramParameter(pr,gl.LINK_STATUS))return;
-  gl.useProgram(pr);
-  let buf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,buf);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,1,-1,-1,1,1,1]),gl.STATIC_DRAW);
-  let loc=gl.getAttribLocation(pr,'p');gl.enableVertexAttribArray(loc);gl.vertexAttribPointer(loc,2,gl.FLOAT,false,0,0);
-  let uR=gl.getUniformLocation(pr,'R'),uT=gl.getUniformLocation(pr,'T');
-  function resize(){let s=.45;cv.width=Math.max(2,Math.floor(innerWidth*s));cv.height=Math.max(2,Math.floor(innerHeight*s));gl.viewport(0,0,cv.width,cv.height)}
-  resize();addEventListener('resize',resize);
-  document.body.classList.add('webgl-on');
-  let t0=performance.now();
-  (function loop(now){requestAnimationFrame(loop);if(document.hidden)return;gl.uniform2f(uR,cv.width,cv.height);gl.uniform1f(uT,(now-t0)/1000);gl.drawArrays(gl.TRIANGLE_STRIP,0,4)})(t0);
-})();
-
-(async()=>{try{if(localStorage.getItem('vac-theme')==='light')applyTheme(true)}catch(e){}if(window.innerWidth<=900){let b=$('navToggle');if(b)b.classList.remove('open')}try{await api('/api/me');enterApp()}catch(e){firstRunCheck()}})();
+if('serviceWorker' in navigator){window.addEventListener('load',()=>{navigator.serviceWorker.register('/sw.js').catch(()=>{})})}
+(async()=>{try{await api('/api/me');enterApp()}catch(e){firstRunCheck()}})();
 if(window.speechSynthesis){speechSynthesis.getVoices();speechSynthesis.onvoiceschanged=()=>speechSynthesis.getVoices();}
-</script><div id="printArea"></div></body></html>
+</script></body></html>
 """
 
 def main():
