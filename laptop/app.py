@@ -870,41 +870,6 @@ details summary{color:#C084FC}
 @media (prefers-reduced-motion:reduce){
  *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}
 }
-
-/* ===== Menu button: sidebar drawer ki tarah khulta hai ===== */
-.menubar{margin:-28px 0 20px}
-.menubtn{width:48px;height:48px;border-radius:15px;border:1px solid rgba(168,85,247,.45);background:linear-gradient(145deg,rgba(138,59,195,.28),rgba(14,165,164,.16));box-shadow:0 10px 26px rgba(124,58,237,.35),inset 0 1px 0 rgba(255,255,255,.14);cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;padding:0}
-.menubtn span{display:block;width:21px;height:2.4px;border-radius:3px;background:linear-gradient(90deg,#E9D5FF,#5EEAD4)}
-.menushade{position:fixed;inset:0;z-index:110;background:rgba(2,2,4,.55);opacity:0;pointer-events:none;transition:opacity .3s}
-body.menu-open .menushade{opacity:1;pointer-events:auto}
-@media(min-width:901px){
- .shell{grid-template-columns:1fr}
- .side{position:fixed;left:0;top:0;z-index:120;width:272px;transform:translateX(-106%);transition:transform .45s cubic-bezier(.22,.61,.36,1)}
- body.menu-open .side{transform:none;box-shadow:30px 0 80px rgba(0,0,0,.6)}
-}
-@media(max-width:900px){
- .side{display:flex;position:fixed;left:0;top:0;z-index:120;width:272px;height:100vh;transform:translateX(-106%);transition:transform .45s cubic-bezier(.22,.61,.36,1)}
- body.menu-open .side{transform:none;box-shadow:30px 0 80px rgba(0,0,0,.6)}
- .menubar{margin:-4px 0 16px}
-}
-
-/* ===== Upar hospital heading, niche menu button ===== */
-.tophead{margin:-22px 0 10px}
-.tophead h1{font-size:clamp(26px,3vw,36px);font-weight:550;letter-spacing:-.01em;margin:0}
-.menubar{margin:0 0 22px}
-
-/* ===== Menu khulne par page side ho jata hai — hospital box hamesha dikhta hai ===== */
-@media(min-width:901px){
- .shell{transition:padding-left .45s cubic-bezier(.22,.61,.36,1)}
- body.menu-open .shell{padding-left:272px}
- body.menu-open .menushade{opacity:0;pointer-events:none}
-}
-
-/* ===== Hospital naam upar FIXED — menu usko kabhi overlap nahi karta ===== */
-.tophead{position:fixed;top:0;left:0;right:0;z-index:130;margin:0;padding:16px clamp(24px,5vw,72px) 14px;background:linear-gradient(180deg,rgba(5,7,16,.95),rgba(5,7,16,.85) 65%,rgba(5,7,16,0));pointer-events:none}
-.main{padding-top:112px}
-.side{top:82px;height:calc(100% - 82px)}
-@media(max-width:900px){.main{padding-top:98px}}
 </style></head><body>
 <div class="blob b1"></div><div class="blob b2"></div><div class="blob b3"></div><div class="blob b4"></div>
 
@@ -983,7 +948,7 @@ body.menu-open .menushade{opacity:1;pointer-events:auto}
 <div id="appView" class="shell hidden">
  <aside class="side">
   <div class="brand"><div class="logo-badge"><svg width="26" height="26" viewBox="0 0 24 24" fill="none"><path d="M12 21s-7.5-4.9-9.7-9.2C.7 8.6 2.6 5 6.1 5c2 0 3.4 1.1 4.2 2.4l1.7 2.6 1.7-2.6C14.5 6.1 15.9 5 17.9 5c3.5 0 5.4 3.6 3.8 6.8C19.5 16.1 12 21 12 21z" fill="#fff"/><path d="M4 12h4l2-4 3 7 2-3h5" stroke="#0f766e" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
-  <div><h2 id="brandName">Voice AI Care</h2><small>Voice AI Care</small></div></div>
+  <div><h2>Voice AI Care</h2><small>Care, on time</small></div></div>
   <div id="sideNav"></div>
   <div class="spacer"></div>
   <div class="who" id="sideWho"></div>
@@ -991,11 +956,8 @@ body.menu-open .menushade{opacity:1;pointer-events:auto}
   <div class="small muted" id="installHint" style="padding:4px 10px">Install as app: browser menu → Add to Home Screen</div>
   <button class="navbtn" onclick="logout()"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></svg>Logout</button>
  </aside>
- <div class="menushade" onclick="toggleMenu()"></div>
 
  <main class="main">
-  <div class="tophead"><h1 id="topHospName">Hospital</h1></div>
-  <div class="menubar"><button class="menubtn" onclick="toggleMenu()" aria-label="Open menu"><span></span><span></span><span></span></button></div>
   <!-- DASHBOARD -->
   <section id="page-dashboard" class="page">
     <div class="hero-card silk"><span class="eyebrow violet" style="position:relative;z-index:1">Dashboard · Today</span><h3 id="hospName">Hospital</h3><p id="hospLine"></p><p class="small" style="opacity:.9">Today at a glance — messages, calls, follow-ups and alerts.</p></div>
@@ -1237,8 +1199,6 @@ async function enterApp(){
   buildNav();
   $('sideWho').textContent='Logged in: '+ME.who+' ('+ME.role+')';
   $('hospName').textContent=ME.hospital.name;
-  let bn=$('brandName');if(bn)bn.textContent=ME.hospital.name;
-  let th=$('topHospName');if(th)th.textContent=ME.hospital.name;
   $('hospLine').textContent=ME.hospital.address+' · '+ME.hospital.mobile+' · ID: '+ME.hospital.hospital_id;
   addTime();autoFu();await loadPatients();
   let qp=new URLSearchParams(location.search).get('patient');
@@ -1246,9 +1206,7 @@ async function enterApp(){
   showPage('dashboard');
 }
 const PAGES=['dashboard','patients','addpatient','messages','calls','alerts','staff','activity','settings'];
-function toggleMenu(){document.body.classList.toggle('menu-open')}
 function showPage(p){
-  document.body.classList.remove('menu-open');
   if(p==='patient')p='patients';
   PAGES.forEach(x=>$('page-'+x).classList.toggle('hidden',x!==p));
   document.querySelectorAll('[data-nav]').forEach(b=>b.classList.toggle('on',b.dataset.nav===p||(p==='addpatient'&&b.dataset.nav==='patients')||(p==='patient'&&b.dataset.nav==='patients')));
