@@ -221,6 +221,7 @@ class Handler(BaseHTTPRequestHandler):
         if path in ("/","/index.html"):
             data = HTML.encode()
             self.send_response(200); self.send_header("Content-Type","text/html; charset=utf-8")
+            self.send_header("Cache-Control","no-store")
             self.send_header("Content-Length",str(len(data))); self.end_headers(); self.wfile.write(data); return
         if path == "/manifest.json":
             data = MANIFEST.encode()
@@ -229,6 +230,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/sw.js":
             data = SERVICE_WORKER.encode()
             self.send_response(200); self.send_header("Content-Type","application/javascript")
+            self.send_header("Cache-Control","no-store")
             self.send_header("Content-Length",str(len(data))); self.end_headers(); self.wfile.write(data); return
         if path in ("/icon-192.png","/icon-512.png"):
             fpath = os.path.join(os.path.dirname(os.path.abspath(__file__)), path[1:])
@@ -591,13 +593,19 @@ MANIFEST = json.dumps({
 })
 
 SERVICE_WORKER = """
-const CACHE = 'voice-ai-care-v1';
+const CACHE = 'voice-ai-care-v2';
 const SHELL = ['/', '/manifest.json', '/icon-192.png', '/icon-512.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL))); self.skipWaiting(); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k))))); self.clients.claim(); });
 self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.pathname.startsWith('/api/') || url.pathname.startsWith('/voice/')) return;
+  if (url.pathname === '/' || url.pathname === '/index.html') {
+    e.respondWith(fetch(e.request).then(res => {
+      const copy = res.clone(); caches.open(CACHE).then(c => c.put('/', copy)); return res;
+    }).catch(() => caches.match('/')));
+    return;
+  }
   e.respondWith(caches.match(e.request).then(hit => hit || fetch(e.request).then(res => {
     const copy = res.clone(); caches.open(CACHE).then(c => c.put(e.request, copy)); return res;
   }).catch(() => caches.match('/'))));
@@ -1690,7 +1698,7 @@ let _ti=0;setInterval(()=>{let el=$('tagline');if(!el||$('authView').classList.c
 let _deferredInstall=null;
 window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();_deferredInstall=e;let b=$('installBtn');if(b)b.classList.remove('hidden');let h=$('installHint');if(h)h.classList.add('hidden')});
 async function installApp(){if(!_deferredInstall){alert('Install as app: browser menu → Add to Home Screen');return}_deferredInstall.prompt();try{await _deferredInstall.userChoice}catch(e){}_deferredInstall=null;let b=$('installBtn');if(b)b.classList.add('hidden')}
-if('serviceWorker' in navigator){window.addEventListener('load',()=>{navigator.serviceWorker.register('/sw.js').catch(()=>{})})}
+if('serviceWorker' in navigator){window.addEventListener('load',()=>{navigator.serviceWorker.register('/sw.js').then(r=>r.update()).catch(()=>{});let _rl=false;navigator.serviceWorker.addEventListener('controllerchange',()=>{if(_rl)return;_rl=true;location.reload();});});}
 /* ---- Flowing colour background (WebGL, Comn-Studio style; halka version) ---- */
 (function(){
   if(window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches)return;
