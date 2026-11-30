@@ -892,6 +892,13 @@ body.menu-open .menushade{opacity:1;pointer-events:auto}
 .tophead{margin:-22px 0 10px}
 .tophead h1{font-size:clamp(26px,3vw,36px);font-weight:550;letter-spacing:-.01em;margin:0}
 .menubar{margin:0 0 22px}
+
+/* ===== Menu khulne par page side ho jata hai — hospital box hamesha dikhta hai ===== */
+@media(min-width:901px){
+ .shell{transition:padding-left .45s cubic-bezier(.22,.61,.36,1)}
+ body.menu-open .shell{padding-left:272px}
+ body.menu-open .menushade{opacity:0;pointer-events:none}
+}
 </style></head><body>
 <div class="blob b1"></div><div class="blob b2"></div><div class="blob b3"></div><div class="blob b4"></div>
 
