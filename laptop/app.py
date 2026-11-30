@@ -887,6 +887,11 @@ body.menu-open .menushade{opacity:1;pointer-events:auto}
  body.menu-open .side{transform:none;box-shadow:30px 0 80px rgba(0,0,0,.6)}
  .menubar{margin:-4px 0 16px}
 }
+
+/* ===== Upar hospital heading, niche menu button ===== */
+.tophead{margin:-22px 0 10px}
+.tophead h1{font-size:clamp(26px,3vw,36px);font-weight:550;letter-spacing:-.01em;margin:0}
+.menubar{margin:0 0 22px}
 </style></head><body>
 <div class="blob b1"></div><div class="blob b2"></div><div class="blob b3"></div><div class="blob b4"></div>
 
@@ -976,6 +981,7 @@ body.menu-open .menushade{opacity:1;pointer-events:auto}
  <div class="menushade" onclick="toggleMenu()"></div>
 
  <main class="main">
+  <div class="tophead"><h1 id="topHospName">Hospital</h1></div>
   <div class="menubar"><button class="menubtn" onclick="toggleMenu()" aria-label="Open menu"><span></span><span></span><span></span></button></div>
   <!-- DASHBOARD -->
   <section id="page-dashboard" class="page">
@@ -1219,6 +1225,7 @@ async function enterApp(){
   $('sideWho').textContent='Logged in: '+ME.who+' ('+ME.role+')';
   $('hospName').textContent=ME.hospital.name;
   let bn=$('brandName');if(bn)bn.textContent=ME.hospital.name;
+  let th=$('topHospName');if(th)th.textContent=ME.hospital.name;
   $('hospLine').textContent=ME.hospital.address+' · '+ME.hospital.mobile+' · ID: '+ME.hospital.hospital_id;
   addTime();autoFu();await loadPatients();
   let qp=new URLSearchParams(location.search).get('patient');
