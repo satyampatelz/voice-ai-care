@@ -939,10 +939,10 @@ details summary{color:#C084FC}
    <div class="loginpanel" id="staffPanel">
     <span class="eyebrow">Staff</span><h3>Staff Login</h3>
     <div id="authStaff">
-      <label>Staff ID (given by the doctor)</label><input id="s_sid" placeholder="e.g. sunita01">
+      <label>Staff ID (given by the doctor)</label><input id="s_sid" placeholder="e.g. abcxyz01">
       <label>Password</label><div class="pwwrap"><input id="s_pw" type="password"><button type="button" class="pweye" onclick="togglePw('s_pw',this)" aria-label="Show password"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-6.5 10-6.5S22 12 22 12s-3.5 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></button></div>
       <button class="btn" onclick="staffLogin()">Login as Staff</button>
-      <p class="muted small" style="margin-top:14px">Your Staff ID + password are created by the doctor. Staff never needs the doctor password.</p>
+      <p class="muted small" style="margin-top:14px">Your Staff ID + password are created by the doctor.</p>
     </div>
    </div>
   </div>
@@ -1018,7 +1018,7 @@ details summary{color:#C084FC}
     <div class="split">
       <div class="glass plist-panel" id="patientListPanel">
         <label>Search (Patient ID / Name / Mobile / Disease)</label>
-        <input id="searchBox" placeholder="RAM45M or Ramesh or Diabetes" oninput="loadPatients()">
+        <input id="searchBox" placeholder="ABC45M or Diabetes" oninput="loadPatients()">
         <div class="plist-scroll" id="patientSplitList"></div>
       </div>
       <div class="pdetail-panel" id="patientDetailPanel">
@@ -1131,7 +1131,7 @@ details summary{color:#C084FC}
     <div class="pagehead"><div><span class="eyebrow">Staff</span><h2>Staff</h2><p>Doctor only. You create each staff member's Staff ID + password — they login with those. Staff never needs the doctor password.</p></div></div>
     <div class="glass card"><h3>Add Staff</h3>
       <div class="fgrid"><div><label>Staff Name</label><input id="st_name"></div>
-      <div><label>Staff ID (small letters/numbers, e.g. sunita01)</label><input id="st_sid" placeholder="sunita01"></div>
+      <div><label>Staff ID (small letters/numbers, e.g. abcxyz01)</label><input id="st_sid" placeholder="abcxyz01"></div>
       <div><label>Password (set by you, min 4 characters)</label><input id="st_pw" type="password"></div>
       <div><label>Mobile (optional, contact only)</label><input id="st_mobile"></div>
       <div><label>Role</label><select id="st_role" onchange="staffRoleChanged()"><option>Doctor</option><option>Nurse</option><option>Receptionist</option><option>Pharmacist</option><option>Lab Technician</option><option>Compounder</option><option>Ward Boy</option><option>Manager</option><option>Other</option></select></div>
