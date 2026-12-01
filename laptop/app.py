@@ -656,7 +656,8 @@ a{color:var(--teal)}
 .authhero>*,.hero-card>*{position:relative;z-index:1}
 /* ---------- Auth ---------- */
 .authwrap{position:relative;z-index:2;max-width:1500px;margin:0 auto;padding:0 0 88px}
-.authsplit{display:grid;grid-template-columns:1.08fr .92fr;min-height:100vh}
+.authsplit{display:grid;grid-template-columns:1.08fr .92fr;min-height:100vh;position:relative;z-index:1}
+body.glfx .authside{background:transparent}
 .authhero{padding:88px 72px;display:flex;flex-direction:column;justify-content:space-between;gap:56px}
 .authhero .brandline{display:flex;align-items:center;gap:16px}
 .logo-badge{width:56px;height:56px;border-radius:16px;background:linear-gradient(145deg,var(--violet),var(--teal2));display:grid;place-items:center;border:1px solid rgba(255,255,255,.18);flex:0 0 auto;animation:badgeFloat 5s ease-in-out infinite;will-change:transform,box-shadow}
@@ -1605,7 +1606,7 @@ if(window.speechSynthesis){speechSynthesis.getVoices();speechSynthesis.onvoicesc
   '}',
   'float cH(vec2 p,float t){',
   '  float A=u_resolution.x/u_resolution.y;',
-  '  vec2 cc=vec2(A*0.58,0.32);',
+  '  vec2 cc=vec2(A*0.27,0.50);',
   '  vec2 q=p-cc;',
   '  float r=length(q)*2.2;',
   '  float ang=atan(q.y,q.x);',
@@ -1630,23 +1631,27 @@ if(window.speechSynthesis){speechSynthesis.getVoices();speechSynthesis.onvoicesc
   '  vec3 L=normalize(vec3(-0.5,0.8,0.6));',
   '  float diff=max(dot(N,L),0.0);',
   '  float spec=pow(max(dot(reflect(-L,N),vec3(0.0,0.0,1.0)),0.0),60.0);',
-  '  vec2 cc=vec2(A*0.58,0.32);',
+  '  vec2 cc=vec2(A*0.27,0.50);',
   '  vec2 q=p-cc;',
   '  float r=length(q)*2.2;',
   '  float ang=atan(q.y,q.x);',
-  '  float fall=exp(-r*1.6);',
+  '  float fall=exp(-r*1.35);',
   '  float core=exp(-r*r*8.0);',
+  '  vec2 mq=(p-vec2(A*0.20,0.64))/vec2(A*0.24,0.30);',
+  '  float mask=smoothstep(1.0,0.55,length(mq));',
+  '  float dimF=1.0-0.7*mask;',
   '  vec3 col=vec3(0.006,0.006,0.018);',
   '  col+=u_colors[2]*fbm(p*1.3-vec2(t*0.05,0.0))*0.030;',
   '  vec3 body=mix(u_colors[4],u_colors[2],smoothstep(-0.3,1.1,hC));',
   '  body=mix(body,u_colors[3],pow(smoothstep(0.2,1.2,hC),2.0)*0.7);',
   '  col+=body*(0.30+0.70*diff)*fall*1.6;',
+  '  col+=mix(u_colors[3],u_colors[2],smoothstep(0.0,1.4,r))*(0.5+0.5*sin(ang-t*0.5))*exp(-r*0.55)*0.055;',
   '  float w=snoise(q*2.2+vec2(t*0.12,0.0));',
   '  float streak=pow(max(sin(ang+7.0*log(r+0.12)-t*0.5+w*1.1),0.0),10.0);',
-  '  col+=vec3(0.85,0.98,0.96)*streak*fall*0.5;',
-  '  col+=u_colors[2]*pow(max(sin(ang+7.0*log(r+0.12)-t*0.5+w*1.1-0.45),0.0),10.0)*fall*0.35;',
+  '  col+=vec3(0.85,0.98,0.96)*streak*fall*0.5*dimF;',
+  '  col+=u_colors[2]*pow(max(sin(ang+7.0*log(r+0.12)-t*0.5+w*1.1-0.45),0.0),10.0)*fall*0.35*dimF;',
   '  float sw=fract(t*0.22);',
-  '  col+=u_colors[3]*exp(-pow((r-sw*1.5)*9.0,2.0))*(1.0-sw)*0.32;',
+  '  col+=u_colors[3]*exp(-pow((r-sw*2.6)*9.0,2.0))*(1.0-sw)*0.26*dimF;',
   '  for(int i=0;i<14;i++){',
   '    float fi=float(i);',
   '    float rad=0.08+0.30*fract(fi*0.618);',
@@ -1654,16 +1659,18 @@ if(window.speechSynthesis){speechSynthesis.getVoices();speechSynthesis.onvoicesc
   '    float ph=fi*2.399963;',
   '    vec2 pp=cc+vec2(cos(t*sp+ph),sin(t*sp*0.9+ph))*rad*vec2(1.0,0.82);',
   '    float d=length(p-pp);',
-  '    col+=vec3(0.85,0.98,0.95)*exp(-d*d*2600.0)*(0.35+0.65*abs(sin(t*2.0+fi*7.0)));',
+  '    col+=vec3(0.70,0.90,0.95)*exp(-pow(length(q)-rad,2.0)*2100.0)*0.05*dimF;',
+  '    col+=vec3(0.85,0.98,0.95)*exp(-d*d*(1500.0+1800.0*fract(fi*0.37)))*(0.35+0.65*abs(sin(t*2.0+fi*7.0)))*dimF;',
   '  }',
-  '  col+=vec3(0.92,0.95,1.0)*spec*fall*0.8;',
-  '  col+=vec3(0.90,0.99,0.97)*core*0.9;',
+  '  col+=vec3(0.92,0.95,1.0)*spec*fall*0.8*dimF;',
+  '  col+=vec3(0.90,0.99,0.97)*core*0.9*dimF;',
   '  float g=snoise(p*36.0+vec2(t*0.5,-t*0.3));',
   '  col+=vec3(1.0)*smoothstep(0.94,1.0,g)*(0.3+0.7*abs(sin(t*2.0+g*40.0)))*0.30;',
   '  col*=0.96+0.04*sin(t*0.4);',
-  '  vec2 mq=(p-vec2(A*0.34,0.64))/vec2(A*0.46,0.36);',
-  '  float mask=smoothstep(1.0,0.55,length(mq));',
-  '  col=mix(col,col*0.36+vec3(0.004,0.004,0.012),mask*0.85);',
+  '  col=mix(col,col*0.60+vec3(0.003,0.003,0.010),mask*0.35);',
+  '  vec2 mq2=(p-vec2(A*0.75,0.52))/vec2(A*0.24,0.44);',
+  '  float mask2=smoothstep(1.0,0.6,length(mq2));',
+  '  col=mix(col,col*0.55+vec3(0.003,0.003,0.010),mask2*0.30);',
   '  float vig=1.0-length(st-0.5)*0.5;',
   '  col*=vig;',
   '  col+=(fract(sin(dot(gl_FragCoord.xy,vec2(12.9898,78.233)))*43758.5453)-0.5)*0.012;',
@@ -1675,7 +1682,7 @@ if(window.speechSynthesis){speechSynthesis.getVoices();speechSynthesis.onvoicesc
   if(!vsh||!fsh)return;
   let pr=gl.createProgram();gl.attachShader(pr,vsh);gl.attachShader(pr,fsh);gl.linkProgram(pr);
   if(!gl.getProgramParameter(pr,gl.LINK_STATUS))return;
-  gl.useProgram(pr);
+  gl.useProgram(pr);let wrap=document.querySelector('.authwrap');if(wrap){wrap.prepend(cv)}document.body.classList.add('glfx');
   /* Rang: page ke apne violet/indigo, Comn wale style me */
   let PALETTE=new Float32Array([
     0.58,0.35,0.95,
@@ -1693,7 +1700,7 @@ if(window.speechSynthesis){speechSynthesis.getVoices();speechSynthesis.onvoicesc
   let start=performance.now(),last=start,elapsed=0;
   (function loop(now){
     requestAnimationFrame(loop);
-    if(document.hidden){last=now;return}
+    if(document.hidden||!cv.clientWidth){last=now;return}
     let delta=Math.min((now-last)/1000,0.1);last=now;elapsed+=delta;
     size();
     gl.uniform1f(uT,elapsed*1.8);
