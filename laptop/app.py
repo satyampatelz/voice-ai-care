@@ -1641,11 +1641,11 @@ if(window.speechSynthesis){speechSynthesis.getVoices();speechSynthesis.onvoicesc
   gl.useProgram(pr);
   /* Rang: page ke apne violet/indigo, Comn wale style me */
   let PALETTE=new Float32Array([
-    0.35,0.85,0.85,
+    0.58,0.35,0.95,
     0.05,0.10,0.32,
-    0.02,0.17,0.23,
+    0.30,0.12,0.55,
     0.10,0.72,0.69,
-    0.015,0.012,0.05
+    0.03,0.015,0.08
   ]);
   gl.uniform3fv(gl.getUniformLocation(pr,'u_colors'),PALETTE);
   let buf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,buf);
