@@ -1573,13 +1573,17 @@ if(window.speechSynthesis){speechSynthesis.getVoices();speechSynthesis.onvoicesc
   let fs='precision highp float;uniform float t;uniform vec2 r;'+
   'float h(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}'+
   'float n(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h(i),h(i+vec2(1,0)),f.x),mix(h(i+vec2(0,1)),h(i+vec2(1,1)),f.x),f.y);}'+
-  'float f(vec2 p){float v=0.,a=.5;for(int i=0;i<5;i++){v+=a*n(p);p=p*2.03+vec2(17.3,9.1);a*=.5;}return v;}'+
-  'void main(){vec2 uv=gl_FragCoord.xy/r;vec2 p=uv*vec2(r.x/r.y,1.)*2.2;float tt=t*.06;'+
-  'vec2 q=vec2(f(p+tt),f(p+vec2(5.2,1.3)-tt));vec2 w=vec2(f(p+2.4*q+vec2(1.7,9.2)+.15*t*.06),f(p+2.4*q+vec2(8.3,2.8)-.12*t*.06));'+
-  'float v=f(p+2.2*w);'+
-  'vec3 navy=vec3(.05,.06,.20),violet=vec3(.54,.23,.76),teal=vec3(.05,.65,.64),pink=vec3(.77,.52,.98),deep=vec3(.03,.03,.10);'+
-  'vec3 c=mix(navy,violet,smoothstep(.25,.75,v));c=mix(c,teal,smoothstep(.55,.95,q.y)*.8);c=mix(c,pink,smoothstep(.6,1.,w.x)*.45);c=mix(deep,c,.92);'+
-  'gl_FragColor=vec4(c,.88);}';
+  'float f(vec2 p){float v=0.,a=.55;for(int i=0;i<5;i++){v+=a*n(p);p=p*2.02+vec2(19.7,7.3);a*=.5;}return v;}'+
+  'void main(){vec2 uv=gl_FragCoord.xy/r;vec2 p=uv*vec2(r.x/r.y,1.);float tt=t*.05;'+
+  'vec2 warp=vec2(f(p*1.6+vec2(tt*.7,-tt*.3)),f(p*1.6+vec2(4.7,1.3)-tt*.5));'+
+  'float band=(p.x*.9+p.y*1.7)*2.6+(warp.x-.5)*3.4+tt*.6;'+
+  'float s=sin(band)*.5+.5;float fold=pow(s,3.);float fold2=pow(sin(band*.53+1.7)*.5+.5,6.);'+
+  'float sheen=f(p*3.+warp*2.+tt*.4);'+
+  'vec3 deep=vec3(.028,.026,.075),plum=vec3(.13,.05,.28),violet=vec3(.54,.23,.76),lav=vec3(.77,.71,.99),teal=vec3(.05,.65,.64);'+
+  'vec3 c=mix(deep,plum,smoothstep(.1,.9,f(p*1.2-warp+tt*.2)));'+
+  'c=mix(c,violet,fold*.75);c=mix(c,lav,fold2*.5);'+
+  'c+=teal*smoothstep(.55,.95,warp.y)*.16;c+=(sheen-.5)*.07;'+
+  'gl_FragColor=vec4(c,.94);}';
   function sh(type,s){let o=gl.createShader(type);gl.shaderSource(o,s);gl.compileShader(o);return o}
   let pr=gl.createProgram();gl.attachShader(pr,sh(gl.VERTEX_SHADER,vs));gl.attachShader(pr,sh(gl.FRAGMENT_SHADER,fs));gl.linkProgram(pr);
   if(!gl.getProgramParameter(pr,gl.LINK_STATUS))return;
