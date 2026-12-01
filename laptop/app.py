@@ -876,11 +876,11 @@ details summary{color:#C084FC}
 .pwwrap input{padding-right:46px}
 .pweye{position:absolute;right:8px;top:50%;transform:translateY(-50%);background:none;border:0;cursor:pointer;color:#a5b4fc;padding:6px;display:flex;align-items:center;opacity:.85}
 .pweye:hover{opacity:1}
-.createbtn{width:100%;margin-top:18px;background:linear-gradient(135deg,#f59e0b,#f97316);color:#fff;font-weight:700}
+.createbtn{width:100%;margin-top:18px;background:linear-gradient(92deg,var(--violet),var(--teal2));box-shadow:0 10px 30px rgba(138,59,195,.28);color:#fff;font-weight:650}
 .createbox{animation:fadeUp .35s ease}
-.regsuccess{text-align:center;padding:26px 18px;border:1.5px solid rgba(52,211,153,.45);background:rgba(6,40,30,.35);border-radius:14px;margin-top:18px;animation:fadeUp .35s ease}
+.regsuccess{text-align:center;padding:26px 18px;border:1px solid rgba(52,211,153,.35);background:linear-gradient(180deg,rgba(52,211,153,.07),var(--panel));border-radius:22px;margin-top:18px;animation:fadeUp .35s ease}
 .regsuccess h3{color:#6ee7b7;font-size:20px;margin:12px 0 4px}
-.rscheck{width:58px;height:58px;margin:0 auto;border-radius:50%;background:linear-gradient(135deg,#10b981,#059669);display:flex;align-items:center;justify-content:center}
+.rscheck{width:58px;height:58px;margin:0 auto;border-radius:50%;background:linear-gradient(135deg,#34d399,var(--teal2));box-shadow:0 8px 24px rgba(14,165,164,.35);display:flex;align-items:center;justify-content:center}
 .rsid{font-size:14.5px;margin:8px 0 16px}
 .rsid b{color:#fbbf24}
 .regsuccess .btn{max-width:320px;margin:0 auto}
