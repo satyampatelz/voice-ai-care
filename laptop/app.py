@@ -660,7 +660,7 @@ a{color:var(--teal)}
 body.glfx .authside{background:transparent}
 body.glfx .authhero.silk{background:transparent}
 body.glfx .silk::before,body.glfx .silk::after{display:none}
-.orb-logo{position:absolute;z-index:2;transform:translate(-50%,-50%);border-radius:50%;display:flex;align-items:center;justify-content:center;background:radial-gradient(circle at 35% 30%,rgba(255,255,255,.20),rgba(255,255,255,.05) 60%);border:1px solid rgba(255,255,255,.25);box-shadow:0 0 44px rgba(94,234,212,.35),inset 0 0 24px rgba(255,255,255,.12);pointer-events:none;animation:orbPulse 2.6s ease-in-out infinite}
+.orb-logo{position:absolute;z-index:2;transform:translate(-50%,-50%);border-radius:50%;display:flex;align-items:center;justify-content:center;background:linear-gradient(145deg,var(--violet),var(--teal2));border:1px solid rgba(255,255,255,.25);box-shadow:0 0 54px rgba(168,85,247,.45),0 0 90px rgba(94,234,212,.30),inset 0 0 24px rgba(255,255,255,.14);pointer-events:none;animation:orbPulse 2.6s ease-in-out infinite}
 @keyframes orbPulse{0%,100%{scale:1}8%{scale:1.07}16%{scale:1}24%{scale:1.05}32%{scale:1}}
 .orb-chip{position:absolute;z-index:2;transform:translate(-50%,-50%);display:flex;align-items:center;justify-content:center;border-radius:50%;pointer-events:none;line-height:1}
 .authhero{padding:88px 72px;display:flex;flex-direction:column;justify-content:space-between;gap:56px}
