@@ -870,6 +870,21 @@ details summary{color:#C084FC}
 @media (prefers-reduced-motion:reduce){
  *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}
 }
+
+/* ===== Login page: password eye, create button, success ===== */
+.pwwrap{position:relative}
+.pwwrap input{padding-right:46px}
+.pweye{position:absolute;right:8px;top:50%;transform:translateY(-50%);background:none;border:0;cursor:pointer;color:#a5b4fc;padding:6px;display:flex;align-items:center;opacity:.85}
+.pweye:hover{opacity:1}
+.createbtn{width:100%;margin-top:18px;background:linear-gradient(135deg,#f59e0b,#f97316);color:#fff;font-weight:700}
+.createbox{animation:fadeUp .35s ease}
+.regsuccess{text-align:center;padding:26px 18px;border:1.5px solid rgba(52,211,153,.45);background:rgba(6,40,30,.35);border-radius:14px;margin-top:18px;animation:fadeUp .35s ease}
+.regsuccess h3{color:#6ee7b7;font-size:20px;margin:12px 0 4px}
+.rscheck{width:58px;height:58px;margin:0 auto;border-radius:50%;background:linear-gradient(135deg,#10b981,#059669);display:flex;align-items:center;justify-content:center}
+.rsid{font-size:14.5px;margin:8px 0 16px}
+.rsid b{color:#fbbf24}
+.regsuccess .btn{max-width:320px;margin:0 auto}
+@keyframes fadeUp{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
 </style></head><body>
 <div class="blob b1"></div><div class="blob b2"></div><div class="blob b3"></div><div class="blob b4"></div>
 
@@ -897,7 +912,7 @@ details summary{color:#C084FC}
     <span class="eyebrow">Doctor</span><h3>Doctor Login</h3>
     <div id="authDoctor">
       <label>Hospital ID (small letters)</label><input id="d_hid" placeholder="yourhospital">
-      <label>Password</label><input id="d_pw" type="password">
+      <label>Password</label><div class="pwwrap"><input id="d_pw" type="password"><button type="button" class="pweye" onclick="togglePw('d_pw',this)" aria-label="Show password"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-6.5 10-6.5S22 12 22 12s-3.5 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></button></div>
       <button class="btn" onclick="doctorLogin()">Login as Doctor</button>
       <p class="muted small" style="margin-top:14px"><a href="#" onclick="showAuth('forgot');return false" style="color:#C084FC;font-weight:650">Forgot Password?</a></p>
       <p class="muted small" id="newHospitalHint" style="margin-top:8px">New hospital? <a href="#" onclick="showAuth('register');return false" style="color:#C084FC;font-weight:650">Create account below</a></p>
@@ -908,7 +923,7 @@ details summary{color:#C084FC}
       <button class="btn alt" onclick="forgotReq()">Send OTP</button>
       <div class="ok" id="forgotOtpMsg"></div>
       <label>OTP</label><input id="f_otp" placeholder="4-digit OTP">
-      <label>New Password</label><input id="f_pw" type="password">
+      <label>New Password</label><div class="pwwrap"><input id="f_pw" type="password"><button type="button" class="pweye" onclick="togglePw('f_pw',this)" aria-label="Show password"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-6.5 10-6.5S22 12 22 12s-3.5 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></button></div>
       <p class="muted small" style="margin:6px 0 0">Password must have 2 capital letters, 2 small letters, 2 numbers and 2 special characters (like @ # $)</p>
       <button class="btn" onclick="forgotReset()">Set New Password</button>
       <p class="muted small" style="margin-top:14px"><a href="#" onclick="showAuth('doctor');return false" style="color:#C084FC;font-weight:650">← Back to Doctor Login</a></p>
@@ -918,13 +933,15 @@ details summary{color:#C084FC}
     <span class="eyebrow">Staff</span><h3>Staff Login</h3>
     <div id="authStaff">
       <label>Staff ID (given by the doctor)</label><input id="s_sid" placeholder="e.g. sunita01">
-      <label>Password</label><input id="s_pw" type="password">
+      <label>Password</label><div class="pwwrap"><input id="s_pw" type="password"><button type="button" class="pweye" onclick="togglePw('s_pw',this)" aria-label="Show password"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-6.5 10-6.5S22 12 22 12s-3.5 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></button></div>
       <button class="btn" onclick="staffLogin()">Login as Staff</button>
       <p class="muted small" style="margin-top:14px">Your Staff ID + password are created by the doctor. Staff never needs the doctor password.</p>
     </div>
    </div>
   </div>
-  <div class="createbox" id="createBox">
+  <button class="btn createbtn" id="createOpenBtn" onclick="openCreate()">Create Account</button>
+  <p class="muted small" style="text-align:center;margin:8px 0 0">New hospital? Create your account first, then login.</p>
+  <div class="createbox hidden" id="createBox">
    <span class="eyebrow">New Hospital?</span><h3>Create Account</h3>
    <div id="authRegister">
     <div class="cgrid">
@@ -933,11 +950,20 @@ details summary{color:#C084FC}
      <div><label>Unique Hospital ID (small letters)</label><input id="r_hid" placeholder="myclinic"></div>
      <div><label>Mobile</label><input id="r_mobile"></div>
      <div><label>Email</label><input id="r_email"></div>
-     <div><label>Password</label><input id="r_pw" type="password"></div>
+     <div><label>Password</label><div class="pwwrap"><input id="r_pw" type="password"><button type="button" class="pweye" onclick="togglePw('r_pw',this)" aria-label="Show password"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-6.5 10-6.5S22 12 22 12s-3.5 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></button></div></div>
+     <div><label>Confirm Password</label><div class="pwwrap"><input id="r_pw2" type="password"><button type="button" class="pweye" onclick="togglePw('r_pw2',this)" aria-label="Show password"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-6.5 10-6.5S22 12 22 12s-3.5 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></button></div></div>
     </div>
     <p class="muted small" style="margin:6px 0 0">Password must have 2 capital letters, 2 small letters, 2 numbers and 2 special characters (like @ # $)</p>
     <button class="btn" onclick="register()">Create Account</button>
+    <p class="muted small" style="margin-top:10px;text-align:center"><a href="#" onclick="closeCreate();return false" style="color:#C084FC;font-weight:650">&larr; Back to Login</a></p>
    </div>
+  </div>
+  <div class="regsuccess hidden" id="regSuccess">
+   <div class="rscheck"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg></div>
+   <h3>Account Created Successfully</h3>
+   <p class="muted" id="regSuccessLine">Your hospital account is ready.</p>
+   <p class="rsid">Hospital ID: <b id="regSuccessId"></b></p>
+   <button class="btn" onclick="continueLogin()">Continue Login</button>
   </div>
    </div>
   </div>
@@ -1172,9 +1198,15 @@ async function api(path,method='GET',body){
   let r=await fetch(path,opt); let d={}; try{d=await r.json()}catch(e){}
   if(!r.ok) throw new Error(d.error||'Something went wrong'); return d;
 }
+const EYE_ON='<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-6.5 10-6.5S22 12 22 12s-3.5 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
+const EYE_OFF='<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3l18 18"/><path d="M10.6 5.9A9.8 9.8 0 0 1 12 5.5c6.5 0 10 6.5 10 6.5a17.6 17.6 0 0 1-3.2 3.9M6.6 6.9A16.9 16.9 0 0 0 2 12s3.5 6.5 10 6.5c1.5 0 2.9-.3 4.1-.9"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>';
+function togglePw(id,btn){let i=$(id);if(!i)return;if(i.type==='password'){i.type='text';btn.innerHTML=EYE_OFF}else{i.type='password';btn.innerHTML=EYE_ON}i.focus()}
+function openCreate(){$('regSuccess').classList.add('hidden');$('createBox').classList.remove('hidden');$('createOpenBtn').classList.add('hidden');let b=$('createBox');if(b)b.scrollIntoView({behavior:'smooth',block:'start'});let i=$('r_name');if(i)setTimeout(()=>i.focus(),350)}
+function closeCreate(){$('createBox').classList.add('hidden');$('createOpenBtn').classList.remove('hidden');window.scrollTo({top:0,behavior:'smooth'})}
+function continueLogin(){let hid=$('regSuccessId').textContent;$('regSuccess').classList.add('hidden');$('createOpenBtn').classList.remove('hidden');$('d_hid').value=hid;window.scrollTo({top:0,behavior:'smooth'});okbox('authOk','Account created. Now login as Doctor.');setTimeout(()=>$('d_pw').focus(),350)}
 function showAuth(which){
   if(which==='forgot'){$('authDoctor').classList.add('hidden');$('authForgot').classList.remove('hidden')}
-  else if(which==='register'){let b=$('createBox');if(b)b.scrollIntoView({behavior:'smooth',block:'start'});let i=$('r_name');if(i)setTimeout(()=>i.focus(),350)}
+  else if(which==='register'){openCreate()}
   else if(which==='staff'){let p=$('staffPanel');if(p)p.scrollIntoView({behavior:'smooth',block:'center'});let i=$('s_sid');if(i)setTimeout(()=>i.focus(),350)}
   else{$('authForgot').classList.add('hidden');$('authDoctor').classList.remove('hidden')}
   err('authErr','');
@@ -1183,7 +1215,7 @@ function doctorPasswordError(pw){pw=pw||'';let counts=[[(pw.match(/[A-Z]/g)||[])
 async function firstRunCheck(){try{let r=await (await fetch('/api/status')).json();showAuth('doctor');if(!r.has_hospital){$('authSub').textContent='No account yet — create your hospital account below, then login here. You will add your own staff and patients after login.'}}catch(e){}}
 async function doctorLogin(){try{await api('/api/login/doctor','POST',{hospital_id:$('d_hid').value,password:$('d_pw').value});enterApp()}catch(e){err('authErr',e.message)}}
 async function staffLogin(){try{await api('/api/login/staff','POST',{staff_id:$('s_sid').value.trim(),password:$('s_pw').value});enterApp()}catch(e){err('authErr',e.message)}}
-async function register(){let pwErr=doctorPasswordError($('r_pw').value);if(pwErr){err('authErr',pwErr);return}try{await api('/api/register','POST',{name:$('r_name').value,address:$('r_address').value,hospital_id:$('r_hid').value,mobile:$('r_mobile').value,email:$('r_email').value,password:$('r_pw').value});$('authEyebrow').textContent='Welcome back';$('authTitle').textContent='Login to your hospital';$('authSub').textContent='Doctor and staff have separate logins. Staff never needs the doctor password.';okbox('authOk','Account created. Now login as Doctor.');showAuth('doctor')}catch(e){err('authErr',e.message)}}
+async function register(){if($('r_pw').value!==$('r_pw2').value){err('authErr','Passwords do not match. Please type the same password in both boxes.');return}let pwErr=doctorPasswordError($('r_pw').value);if(pwErr){err('authErr',pwErr);return}try{await api('/api/register','POST',{name:$('r_name').value,address:$('r_address').value,hospital_id:$('r_hid').value,mobile:$('r_mobile').value,email:$('r_email').value,password:$('r_pw').value});$('createBox').classList.add('hidden');$('regSuccessId').textContent=$('r_hid').value;$('regSuccessLine').textContent=$('r_name').value+' — your account is ready. Login with your Hospital ID and password.';$('regSuccess').classList.remove('hidden');$('regSuccess').scrollIntoView({behavior:'smooth',block:'center'})}catch(e){err('authErr',e.message)}}
 async function forgotReq(){try{let d=await api('/api/forgot/request','POST',{identifier:$('f_id').value});okbox('authOk',d.message)}catch(e){err('authErr',e.message)}}
 async function forgotReset(){let pwErr=doctorPasswordError($('f_pw').value);if(pwErr){err('authErr',pwErr);return}try{await api('/api/forgot/reset','POST',{identifier:$('f_id').value,otp:$('f_otp').value,new_password:$('f_pw').value});okbox('authOk','Password changed. Login now.');showAuth('doctor')}catch(e){err('authErr',e.message)}}
 async function logout(){try{await api('/api/logout','POST',{})}catch(e){} location.reload()}
