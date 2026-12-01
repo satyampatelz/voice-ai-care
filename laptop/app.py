@@ -1611,7 +1611,7 @@ if(window.speechSynthesis){speechSynthesis.getVoices();speechSynthesis.onvoicesc
   '}',
   'float cH(vec2 p,float t){',
   '  float A=u_resolution.x/u_resolution.y;',
-  '  vec2 cc=vec2(A*0.30,0.42);',
+  '  vec2 cc=vec2(A*0.27,0.50);',
   '  vec2 q=p-cc;',
   '  float r=length(q)*2.2;',
   '  float ang=atan(q.y,q.x);',
@@ -1628,7 +1628,7 @@ if(window.speechSynthesis){speechSynthesis.getVoices();speechSynthesis.onvoicesc
   '  float A=u_resolution.x/u_resolution.y;',
   '  vec2 p=st*vec2(A,1.0);',
   '  float t=u_time;',
-  '  vec2 cc=vec2(A*0.30,0.42);',
+  '  vec2 cc=vec2(A*0.27,0.50);',
   '  vec2 q=p-cc;',
   '  float r=length(q)*2.2;',
   '  float ang=atan(q.y,q.x);',
@@ -1723,8 +1723,17 @@ var orbWrap=wrap,orbLogo=document.createElement('div'),orbChips={};
 orbLogo.className='orb-logo';
 orbLogo.innerHTML='<svg viewBox="0 0 24 24" fill="none" style="width:62%;height:62%"><path d="M12 21s-7.5-4.9-9.7-9.2C.7 8.6 2.6 5 6.1 5c2 0 3.4 1.1 4.2 2.4l1.7 2.6 1.7-2.6C14.5 6.1 15.9 5 17.9 5c3.5 0 5.4 3.6 3.8 6.8C19.5 16.1 12 21 12 21z" fill="#fff"/><path d="M4 12h4l2-4 3 7 2-3h5" stroke="#0B3B36" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 wrap.appendChild(orbLogo);
-var FEATS={1:'\u{1F48A}',3:'\u{1F4CB}',4:'\u{1F4C5}',6:'\u{1F4DE}',7:'\u{1F4AC}',0:'\u{1F6A8}',2:'\u{1F501}',5:'\u{1F469}\u{200D}\u{2695}\u{FE0F}'};
-for(var fk in FEATS){var chip=document.createElement('div');chip.className='orb-chip';chip.textContent=FEATS[fk];wrap.appendChild(chip);orbChips[fk]=chip}
+var FEATS={
+1:'<svg viewBox="0 0 48 48" style="width:80%;height:80%"><defs><linearGradient id="icA" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#C084FC"/><stop offset="1" stop-color="#0EA5A4"/></linearGradient></defs><g transform="rotate(-45 24 24)"><rect x="8" y="17" width="32" height="15" rx="7.5" fill="url(#icA)"/><path d="M24 17v15h-8.5A7.5 7.5 0 0 1 8 24.5 7.5 7.5 0 0 1 15.5 17z" fill="#fff" opacity=".92"/><rect x="12" y="20" width="10" height="3.4" rx="1.7" fill="#fff" opacity=".55"/></g></svg>',
+3:'<svg viewBox="0 0 48 48" style="width:80%;height:80%"><defs><linearGradient id="icB" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#C084FC"/><stop offset="1" stop-color="#0EA5A4"/></linearGradient></defs><rect x="13" y="7" width="22" height="34" rx="4" fill="url(#icB)"/><rect x="18" y="4" width="12" height="8" rx="3" fill="#EDE9FE"/><rect x="18" y="18" width="12" height="3" rx="1.5" fill="#fff" opacity=".9"/><rect x="18" y="24" width="12" height="3" rx="1.5" fill="#fff" opacity=".65"/><rect x="18" y="30" width="8" height="3" rx="1.5" fill="#fff" opacity=".45"/></svg>',
+4:'<svg viewBox="0 0 48 48" style="width:80%;height:80%"><defs><linearGradient id="icC" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#C084FC"/><stop offset="1" stop-color="#0EA5A4"/></linearGradient></defs><rect x="8" y="11" width="32" height="29" rx="5" fill="url(#icC)"/><rect x="8" y="11" width="32" height="9" rx="4" fill="#fff" opacity=".28"/><rect x="15" y="6" width="4" height="9" rx="2" fill="#EDE9FE"/><rect x="29" y="6" width="4" height="9" rx="2" fill="#EDE9FE"/><circle cx="17" cy="27" r="2.4" fill="#fff"/><circle cx="24" cy="27" r="2.4" fill="#fff" opacity=".75"/><circle cx="31" cy="27" r="2.4" fill="#fff" opacity=".5"/><circle cx="17" cy="34" r="2.4" fill="#fff" opacity=".6"/><circle cx="24" cy="34" r="2.4" fill="#fff" opacity=".4"/></svg>',
+6:'<svg viewBox="0 0 48 48" style="width:80%;height:80%"><defs><linearGradient id="icD" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#C084FC"/><stop offset="1" stop-color="#0EA5A4"/></linearGradient></defs><path d="M10 6h8l3 10-5 4a24 24 0 0 0 12 12l4-5 10 3v8a3 3 0 0 1-3 3C21 39 9 27 7 9a3 3 0 0 1 3-3z" fill="url(#icD)"/><path d="M12 10l3 1 1.4 4.6-2.6 2A30 30 0 0 0 30.4 34l2-2.6L37 33l1 3a24 24 0 0 1-11-5C19 26 12 19 10 12z" fill="#fff" opacity=".22"/></svg>',
+7:'<svg viewBox="0 0 48 48" style="width:80%;height:80%"><defs><linearGradient id="icE" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#C084FC"/><stop offset="1" stop-color="#0EA5A4"/></linearGradient></defs><path d="M8 8h32v22a4 4 0 0 1-4 4H20l-9 8v-8a4 4 0 0 1-3-4z" fill="url(#icE)"/><circle cx="17" cy="20" r="2.6" fill="#fff"/><circle cx="24" cy="20" r="2.6" fill="#fff" opacity=".8"/><circle cx="31" cy="20" r="2.6" fill="#fff" opacity=".6"/></svg>',
+0:'<svg viewBox="0 0 48 48" style="width:80%;height:80%"><defs><linearGradient id="icF" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FCA5A5"/><stop offset="1" stop-color="#DC2626"/></linearGradient></defs><path d="M14 30a10 12 0 0 1 20 0z" fill="url(#icF)"/><rect x="11" y="30" width="26" height="5" rx="2.5" fill="#7F1D1D"/><ellipse cx="19" cy="16" rx="3" ry="5" fill="#fff" opacity=".5" transform="rotate(-18 19 16)"/><rect x="21" y="38" width="6" height="4" rx="2" fill="#FCA5A5"/></svg>',
+2:'<svg viewBox="0 0 48 48" style="width:80%;height:80%"><defs><linearGradient id="icG" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#C084FC"/><stop offset="1" stop-color="#0EA5A4"/></linearGradient></defs><path d="M38 24a14 14 0 1 1-4.2-10.2" fill="none" stroke="url(#icG)" stroke-width="5" stroke-linecap="round"/><path d="M41 5v10H31z" fill="url(#icG)"/><path d="M10 24a14 14 0 0 0 4.2 10.2" fill="none" stroke="url(#icG)" stroke-width="5" stroke-linecap="round" opacity=".65"/><path d="M7 43V33h10z" fill="url(#icG)" opacity=".65"/></svg>',
+5:'<svg viewBox="0 0 48 48" style="width:80%;height:80%"><defs><linearGradient id="icH" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#C084FC"/><stop offset="1" stop-color="#0EA5A4"/></linearGradient></defs><circle cx="24" cy="15" r="8" fill="url(#icH)"/><path d="M9 42c1.5-9 7.5-13 15-13s13.5 4 15 13z" fill="url(#icH)"/><circle cx="33" cy="33" r="7" fill="#fff"/><path d="M33 29v8M29 33h8" stroke="#DC2626" stroke-width="3" stroke-linecap="round"/></svg>'
+};
+for(var fk in FEATS){var chip=document.createElement('div');chip.className='orb-chip';chip.innerHTML=FEATS[fk];wrap.appendChild(chip);orbChips[fk]=chip}
   /* Rang: page ke apne violet/indigo, Comn wale style me */
   let PALETTE=new Float32Array([
     0.58,0.35,0.95,
@@ -1746,7 +1755,7 @@ for(var fk in FEATS){var chip=document.createElement('div');chip.className='orb-
     let delta=Math.min((now-last)/1000,0.1);last=now;elapsed+=delta;
     size();
     gl.uniform1f(uT,elapsed*1.8);
-    if(typeof orbLogo!=='undefined'&&orbLogo&&orbWrap){let W=orbWrap.clientWidth,H=orbWrap.clientHeight,A=W/H,t=elapsed*1.8,ccx=A*0.30,ccy=0.42,sunD=0.105*H;orbLogo.style.width=orbLogo.style.height=sunD+'px';orbLogo.style.left=(ccx/A*W)+'px';orbLogo.style.top=((1-ccy)*H)+'px';for(let k in orbChips){let fi=+k,rad=0.10+0.32*((fi*0.618)%1),sp=(0.12+0.25*((fi*0.318)%1))*(0.7+0.6*((fi*0.53)%1)),ph=fi*2.399963,pa=t*sp+ph,px=ccx+Math.cos(pa)*rad,py=ccy+Math.sin(pa)*rad*0.82,mainF=(fi==1||fi==3||fi==4||fi==6||fi==7)?1:0,pr=(mainF?0.027:0.013)+0.004*((fi*0.41)%1),rr=Math.hypot(px-ccx,py-ccy)*2.2,fall=Math.exp(-rr*0.70),sw=(t*0.10)%1,boost=Math.exp(-Math.pow((rr-sw*2.6)*2.2,2))*(1-sw),op=0.30+0.55*fall+0.45*boost,xf=px/A;if(xf>0.56)op*=0.25;let d=2*pr*H,c=orbChips[k];c.style.width=c.style.height=d+'px';c.style.fontSize=(d*0.52)+'px';c.style.left=(xf*W)+'px';c.style.top=((1-py)*H)+'px';c.style.opacity=Math.min(op,1);c.style.filter='drop-shadow(0 0 '+(4+10*boost)+'px rgba(94,234,212,'+(0.35+0.5*boost)+'))'}}
+    if(typeof orbLogo!=='undefined'&&orbLogo&&orbWrap){let W=orbWrap.clientWidth,H=orbWrap.clientHeight,A=W/H,t=elapsed*1.8,ccx=A*0.27,ccy=0.50,sunD=0.105*H;orbLogo.style.width=orbLogo.style.height=sunD+'px';orbLogo.style.left=(ccx/A*W)+'px';orbLogo.style.top=((1-ccy)*H)+'px';for(let k in orbChips){let fi=+k,rad=0.10+0.32*((fi*0.618)%1),sp=(0.12+0.25*((fi*0.318)%1))*(0.7+0.6*((fi*0.53)%1)),ph=fi*2.399963,pa=t*sp+ph,px=ccx+Math.cos(pa)*rad,py=ccy+Math.sin(pa)*rad*0.82,mainF=(fi==1||fi==3||fi==4||fi==6||fi==7)?1:0,pr=(mainF?0.027:0.013)+0.004*((fi*0.41)%1),rr=Math.hypot(px-ccx,py-ccy)*2.2,fall=Math.exp(-rr*0.70),sw=(t*0.10)%1,boost=Math.exp(-Math.pow((rr-sw*2.6)*2.2,2))*(1-sw),op=0.30+0.55*fall+0.45*boost,xf=px/A;if(xf>0.56)op*=0.25;let d=2*pr*H,c=orbChips[k];c.style.width=c.style.height=d+'px';c.style.fontSize=(d*0.52)+'px';c.style.left=(xf*W)+'px';c.style.top=((1-py)*H)+'px';c.style.opacity=Math.min(op,1);c.style.filter='drop-shadow(0 0 '+(4+10*boost)+'px rgba(94,234,212,'+(0.35+0.5*boost)+'))'}}
     gl.drawArrays(gl.TRIANGLES,0,6);
   })(start);
 })();
