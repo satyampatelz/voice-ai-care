@@ -1576,14 +1576,14 @@ if(window.speechSynthesis){speechSynthesis.getVoices();speechSynthesis.onvoicesc
   'float f(vec2 p){float v=0.,a=.55;for(int i=0;i<5;i++){v+=a*n(p);p=p*2.02+vec2(19.7,7.3);a*=.5;}return v;}'+
   'void main(){vec2 uv=gl_FragCoord.xy/r;vec2 p=uv*vec2(r.x/r.y,1.);float tt=t*.05;'+
   'vec2 warp=vec2(f(p*1.6+vec2(tt*.7,-tt*.3)),f(p*1.6+vec2(4.7,1.3)-tt*.5));'+
-  'float band=(p.x*.9+p.y*1.7)*2.6+(warp.x-.5)*3.4+tt*.6;'+
-  'float s=sin(band)*.5+.5;float fold=pow(s,3.);float fold2=pow(sin(band*.53+1.7)*.5+.5,6.);'+
+  'float band=(p.x*.9+p.y*1.7)*3.4+(warp.x-.5)*4.2+tt*.6;'+
+  'float s=sin(band)*.5+.5;float fold=pow(s,4.);float fold2=pow(sin(band*.53+1.7)*.5+.5,6.);'+
   'float sheen=f(p*3.+warp*2.+tt*.4);'+
   'vec3 deep=vec3(.028,.026,.075),plum=vec3(.13,.05,.28),violet=vec3(.54,.23,.76),lav=vec3(.77,.71,.99),teal=vec3(.05,.65,.64);'+
-  'vec3 c=mix(deep,plum,smoothstep(.1,.9,f(p*1.2-warp+tt*.2)));'+
-  'c=mix(c,violet,fold*.75);c=mix(c,lav,fold2*.5);'+
+  'vec3 c=mix(deep,plum,smoothstep(.3,.95,f(p*1.2-warp+tt*.2)));c*=.45+.55*smoothstep(.05,.95,s);'+
+  'c=mix(c,violet,fold*.95);c=mix(c,lav,fold2*.55);'+
   'c+=teal*smoothstep(.55,.95,warp.y)*.16;c+=(sheen-.5)*.07;'+
-  'gl_FragColor=vec4(c,.94);}';
+  'gl_FragColor=vec4(c,.97);}';
   function sh(type,s){let o=gl.createShader(type);gl.shaderSource(o,s);gl.compileShader(o);return o}
   let pr=gl.createProgram();gl.attachShader(pr,sh(gl.VERTEX_SHADER,vs));gl.attachShader(pr,sh(gl.FRAGMENT_SHADER,fs));gl.linkProgram(pr);
   if(!gl.getProgramParameter(pr,gl.LINK_STATUS))return;
