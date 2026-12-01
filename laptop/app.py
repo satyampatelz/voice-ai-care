@@ -660,6 +660,9 @@ a{color:var(--teal)}
 body.glfx .authside{background:transparent}
 body.glfx .authhero.silk{background:transparent}
 body.glfx .silk::before,body.glfx .silk::after{display:none}
+.orb-logo{position:absolute;z-index:2;transform:translate(-50%,-50%);border-radius:50%;display:flex;align-items:center;justify-content:center;background:radial-gradient(circle at 35% 30%,rgba(255,255,255,.20),rgba(255,255,255,.05) 60%);border:1px solid rgba(255,255,255,.25);box-shadow:0 0 44px rgba(94,234,212,.35),inset 0 0 24px rgba(255,255,255,.12);pointer-events:none;animation:orbPulse 2.6s ease-in-out infinite}
+@keyframes orbPulse{0%,100%{scale:1}8%{scale:1.07}16%{scale:1}24%{scale:1.05}32%{scale:1}}
+.orb-chip{position:absolute;z-index:2;transform:translate(-50%,-50%);display:flex;align-items:center;justify-content:center;border-radius:50%;pointer-events:none;line-height:1}
 .authhero{padding:88px 72px;display:flex;flex-direction:column;justify-content:space-between;gap:56px}
 .authhero .brandline{display:flex;align-items:center;gap:16px}
 .logo-badge{width:56px;height:56px;border-radius:16px;background:linear-gradient(145deg,var(--violet),var(--teal2));display:grid;place-items:center;border:1px solid rgba(255,255,255,.18);flex:0 0 auto;animation:badgeFloat 5s ease-in-out infinite;will-change:transform,box-shadow}
@@ -1671,7 +1674,7 @@ if(window.speechSynthesis){speechSynthesis.getVoices();speechSynthesis.onvoicesc
   '  float cor=(0.9+0.1*sin(t*0.5))*dimF;',
   '  col+=vec3(0.85,0.99,0.96)*exp(-sd*9.0)*0.55*cor;',
   '  col+=u_colors[2]*exp(-sd*3.2)*0.16*cor;',
-  '  for(int i=0;i<10;i++){',
+  '  for(int i=0;i<8;i++){',
   '    float fi=float(i);',
   '    float rad=0.10+0.32*fract(fi*0.618);',
   '    float sp=(0.12+0.25*fract(fi*0.318))*(0.7+0.6*fract(fi*0.53));',
@@ -1680,7 +1683,8 @@ if(window.speechSynthesis){speechSynthesis.getVoices();speechSynthesis.onvoicesc
   '    vec2 pp=cc+vec2(cos(pa),sin(pa))*rad*vec2(1.0,0.82);',
   '    col+=vec3(0.70,0.90,0.95)*exp(-pow(length(q)-rad,2.0)*2100.0)*0.05*dimF;',
   '    vec2 lp=(p-pp);',
-  '    float pr=0.011+0.020*fract(fi*0.41);',
+  '    float mainF=(fi==1.0||fi==3.0||fi==4.0||fi==6.0||fi==7.0)?1.0:0.0;',
+  '    float pr=mix(0.013,0.027,mainF)+0.004*fract(fi*0.41);',
   '    float pd=length(lp)/pr;',
   '    if(pd<1.3){',
   '      float pnz=sqrt(max(0.0,1.0-pd*pd));',
@@ -1715,6 +1719,12 @@ if(window.speechSynthesis){speechSynthesis.getVoices();speechSynthesis.onvoicesc
   let pr=gl.createProgram();gl.attachShader(pr,vsh);gl.attachShader(pr,fsh);gl.linkProgram(pr);
   if(!gl.getProgramParameter(pr,gl.LINK_STATUS))return;
   gl.useProgram(pr);let wrap=document.querySelector('.authwrap');if(wrap){wrap.prepend(cv)}document.body.classList.add('glfx');
+var orbWrap=wrap,orbLogo=document.createElement('div'),orbChips={};
+orbLogo.className='orb-logo';
+orbLogo.innerHTML='<svg viewBox="0 0 24 24" fill="none" style="width:62%;height:62%"><path d="M12 21s-7.5-4.9-9.7-9.2C.7 8.6 2.6 5 6.1 5c2 0 3.4 1.1 4.2 2.4l1.7 2.6 1.7-2.6C14.5 6.1 15.9 5 17.9 5c3.5 0 5.4 3.6 3.8 6.8C19.5 16.1 12 21 12 21z" fill="#fff"/><path d="M4 12h4l2-4 3 7 2-3h5" stroke="#0B3B36" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+wrap.appendChild(orbLogo);
+var FEATS={1:'\u{1F48A}',3:'\u{1F4CB}',4:'\u{1F4C5}',6:'\u{1F4DE}',7:'\u{1F4AC}',0:'\u{1F6A8}',2:'\u{1F501}',5:'\u{1F469}\u{200D}\u{2695}\u{FE0F}'};
+for(var fk in FEATS){var chip=document.createElement('div');chip.className='orb-chip';chip.textContent=FEATS[fk];wrap.appendChild(chip);orbChips[fk]=chip}
   /* Rang: page ke apne violet/indigo, Comn wale style me */
   let PALETTE=new Float32Array([
     0.58,0.35,0.95,
@@ -1736,6 +1746,7 @@ if(window.speechSynthesis){speechSynthesis.getVoices();speechSynthesis.onvoicesc
     let delta=Math.min((now-last)/1000,0.1);last=now;elapsed+=delta;
     size();
     gl.uniform1f(uT,elapsed*1.8);
+    if(typeof orbLogo!=='undefined'&&orbLogo&&orbWrap){let W=orbWrap.clientWidth,H=orbWrap.clientHeight,A=W/H,t=elapsed*1.8,ccx=A*0.30,ccy=0.42,sunD=0.105*H;orbLogo.style.width=orbLogo.style.height=sunD+'px';orbLogo.style.left=(ccx/A*W)+'px';orbLogo.style.top=((1-ccy)*H)+'px';for(let k in orbChips){let fi=+k,rad=0.10+0.32*((fi*0.618)%1),sp=(0.12+0.25*((fi*0.318)%1))*(0.7+0.6*((fi*0.53)%1)),ph=fi*2.399963,pa=t*sp+ph,px=ccx+Math.cos(pa)*rad,py=ccy+Math.sin(pa)*rad*0.82,mainF=(fi==1||fi==3||fi==4||fi==6||fi==7)?1:0,pr=(mainF?0.027:0.013)+0.004*((fi*0.41)%1),rr=Math.hypot(px-ccx,py-ccy)*2.2,fall=Math.exp(-rr*0.70),sw=(t*0.10)%1,boost=Math.exp(-Math.pow((rr-sw*2.6)*2.2,2))*(1-sw),op=0.30+0.55*fall+0.45*boost,xf=px/A;if(xf>0.56)op*=0.25;let d=2*pr*H,c=orbChips[k];c.style.width=c.style.height=d+'px';c.style.fontSize=(d*0.52)+'px';c.style.left=(xf*W)+'px';c.style.top=((1-py)*H)+'px';c.style.opacity=Math.min(op,1);c.style.filter='drop-shadow(0 0 '+(4+10*boost)+'px rgba(94,234,212,'+(0.35+0.5*boost)+'))'}}
     gl.drawArrays(gl.TRIANGLES,0,6);
   })(start);
 })();
