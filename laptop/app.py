@@ -1626,14 +1626,10 @@ if(window.speechSynthesis){speechSynthesis.getVoices();speechSynthesis.onvoicesc
   '  col=mix(col,u_colors[3],crest*0.6);',
   '  col*=0.72+0.55*diff;',
   '  col+=u_colors[0]*diff*0.15;',
-  '  col+=u_colors[3]*pow(max(hC,0.0),6.0)*0.30;',
-  '  col+=snoise(p*26.0+vec2(-t*0.6,t*0.4))*0.035;',
   '  col+=vec3(0.80,0.95,0.95)*spec*0.6;',
   '  col+=vec3(0.90,0.88,1.0)*spec*0.45;',
   '  float vig=1.0-length(st-0.5)*0.45;',
   '  col*=vig;',
-  '  col=mix(col,col*col*(3.0-2.0*col),0.28);',
-  '  col+=(fract(sin(dot(gl_FragCoord.xy,vec2(12.9898,78.233)))*43758.5453)-0.5)*0.016;',
   '  gl_FragColor=vec4(col,1.0);',
   '}'
   ].join('\n');
@@ -1656,7 +1652,7 @@ if(window.speechSynthesis){speechSynthesis.getVoices();speechSynthesis.onvoicesc
   gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,1,-1,-1,1,-1,1,1,-1,1,1]),gl.STATIC_DRAW);
   let loc=gl.getAttribLocation(pr,'a_position');gl.enableVertexAttribArray(loc);gl.vertexAttribPointer(loc,2,gl.FLOAT,false,0,0);
   let uT=gl.getUniformLocation(pr,'u_time'),uR=gl.getUniformLocation(pr,'u_resolution');
-  function size(){let d=Math.min(window.devicePixelRatio||1,2);let w=cv.clientWidth*d|0,hh=cv.clientHeight*d|0;if(cv.width!==w||cv.height!==hh){cv.width=w;cv.height=hh;gl.viewport(0,0,w,hh);gl.uniform2f(uR,w,hh)}}
+  function size(){let d=Math.min(window.devicePixelRatio||1,1.5);let w=cv.clientWidth*d|0,hh=cv.clientHeight*d|0;if(cv.width!==w||cv.height!==hh){cv.width=w;cv.height=hh;gl.viewport(0,0,w,hh);gl.uniform2f(uR,w,hh)}}
   let start=performance.now(),last=start,elapsed=0;
   (function loop(now){
     requestAnimationFrame(loop);
