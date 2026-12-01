@@ -658,6 +658,8 @@ a{color:var(--teal)}
 .authwrap{position:relative;z-index:2;max-width:1500px;margin:0 auto;padding:0 0 88px}
 .authsplit{display:grid;grid-template-columns:1.08fr .92fr;min-height:100vh;position:relative;z-index:1}
 body.glfx .authside{background:transparent}
+body.glfx .authhero.silk{background:transparent}
+body.glfx .silk::before,body.glfx .silk::after{display:none}
 .authhero{padding:88px 72px;display:flex;flex-direction:column;justify-content:space-between;gap:56px}
 .authhero .brandline{display:flex;align-items:center;gap:16px}
 .logo-badge{width:56px;height:56px;border-radius:16px;background:linear-gradient(145deg,var(--violet),var(--teal2));display:grid;place-items:center;border:1px solid rgba(255,255,255,.18);flex:0 0 auto;animation:badgeFloat 5s ease-in-out infinite;will-change:transform,box-shadow}
