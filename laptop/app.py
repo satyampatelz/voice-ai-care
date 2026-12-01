@@ -885,6 +885,9 @@ details summary{color:#C084FC}
 .rsid b{color:#fbbf24}
 .regsuccess .btn{max-width:320px;margin:0 auto}
 @keyframes fadeUp{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+
+/* ===== Login left panel: behta hua rang (Comn Studio style) ===== */
+.authhero>.flowcv{position:absolute;inset:0;width:100%;height:100%;z-index:0;pointer-events:none}
 </style></head><body>
 <div class="blob b1"></div><div class="blob b2"></div><div class="blob b3"></div><div class="blob b4"></div>
 
@@ -892,6 +895,7 @@ details summary{color:#C084FC}
 <div id="authView" class="authwrap">
  <div class="authsplit">
   <div class="authhero silk">
+   <canvas id="authFlow" class="flowcv"></canvas>
    <div class="brandline"><div class="logo-badge"><svg width="30" height="30" viewBox="0 0 24 24" fill="none"><path d="M12 21s-7.5-4.9-9.7-9.2C.7 8.6 2.6 5 6.1 5c2 0 3.4 1.1 4.2 2.4l1.7 2.6 1.7-2.6C14.5 6.1 15.9 5 17.9 5c3.5 0 5.4 3.6 3.8 6.8C19.5 16.1 12 21 12 21z" fill="#fff"/><path d="M4 12h4l2-4 3 7 2-3h5" stroke="#0B3B36" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
    <div><b>Voice AI Care</b><small>Care, on time</small></div></div>
    <div>
@@ -1558,6 +1562,35 @@ async function installApp(){if(!_deferredInstall){alert('Install as app: browser
 if('serviceWorker' in navigator){window.addEventListener('load',()=>{navigator.serviceWorker.register('/sw.js').catch(()=>{})})}
 (async()=>{try{await api('/api/me');enterApp()}catch(e){firstRunCheck()}})();
 if(window.speechSynthesis){speechSynthesis.getVoices();speechSynthesis.onvoiceschanged=()=>speechSynthesis.getVoices();}
+
+/* ===== Left panel flowing colour (WebGL, Comn Studio style) ===== */
+(function(){
+  let cv=document.getElementById('authFlow');if(!cv)return;
+  let gl;
+  try{gl=cv.getContext('webgl',{alpha:true,antialias:false})}catch(e){return}
+  if(!gl)return;
+  let vs='attribute vec2 p;void main(){gl_Position=vec4(p,0.,1.);}';
+  let fs='precision highp float;uniform float t;uniform vec2 r;'+
+  'float h(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}'+
+  'float n(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h(i),h(i+vec2(1,0)),f.x),mix(h(i+vec2(0,1)),h(i+vec2(1,1)),f.x),f.y);}'+
+  'float f(vec2 p){float v=0.,a=.5;for(int i=0;i<5;i++){v+=a*n(p);p=p*2.03+vec2(17.3,9.1);a*=.5;}return v;}'+
+  'void main(){vec2 uv=gl_FragCoord.xy/r;vec2 p=uv*vec2(r.x/r.y,1.)*2.2;float tt=t*.06;'+
+  'vec2 q=vec2(f(p+tt),f(p+vec2(5.2,1.3)-tt));vec2 w=vec2(f(p+2.4*q+vec2(1.7,9.2)+.15*t*.06),f(p+2.4*q+vec2(8.3,2.8)-.12*t*.06));'+
+  'float v=f(p+2.2*w);'+
+  'vec3 navy=vec3(.05,.06,.20),violet=vec3(.54,.23,.76),teal=vec3(.05,.65,.64),pink=vec3(.77,.52,.98),deep=vec3(.03,.03,.10);'+
+  'vec3 c=mix(navy,violet,smoothstep(.25,.75,v));c=mix(c,teal,smoothstep(.55,.95,q.y)*.8);c=mix(c,pink,smoothstep(.6,1.,w.x)*.45);c=mix(deep,c,.92);'+
+  'gl_FragColor=vec4(c,.88);}';
+  function sh(type,s){let o=gl.createShader(type);gl.shaderSource(o,s);gl.compileShader(o);return o}
+  let pr=gl.createProgram();gl.attachShader(pr,sh(gl.VERTEX_SHADER,vs));gl.attachShader(pr,sh(gl.FRAGMENT_SHADER,fs));gl.linkProgram(pr);
+  if(!gl.getProgramParameter(pr,gl.LINK_STATUS))return;
+  gl.useProgram(pr);
+  let buf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,buf);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,1,-1,-1,1,1,1]),gl.STATIC_DRAW);
+  let loc=gl.getAttribLocation(pr,'p');gl.enableVertexAttribArray(loc);gl.vertexAttribPointer(loc,2,gl.FLOAT,false,0,0);
+  let uT=gl.getUniformLocation(pr,'t'),uR=gl.getUniformLocation(pr,'r');
+  function size(){let d=Math.min(window.devicePixelRatio||1,1.5);let w=cv.clientWidth*d|0,hh=cv.clientHeight*d|0;if(cv.width!==w||cv.height!==hh){cv.width=w;cv.height=hh;gl.viewport(0,0,w,hh)}}
+  let t0=performance.now();
+  (function loop(){requestAnimationFrame(loop);if(document.hidden)return;size();gl.uniform1f(uT,(performance.now()-t0)/1000);gl.uniform2f(uR,cv.width,cv.height);gl.drawArrays(gl.TRIANGLE_STRIP,0,4)})();
+})();
 </script></body></html>
 """
 
