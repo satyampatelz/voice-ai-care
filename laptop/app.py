@@ -741,7 +741,7 @@ body.glfx .silk::before,body.glfx .silk::after{display:none}
 .createbox .cgrid{display:grid;grid-template-columns:1fr 1fr;gap:2px 18px}
 .hero{text-align:left;padding:0}
 /* ---------- App shell ---------- */
-.shell{position:relative;z-index:2;display:grid;grid-template-columns:264px 1fr;min-height:100vh}
+.shell{position:relative;z-index:2;display:grid;grid-template-columns:264px minmax(0,1fr);min-height:100vh}
 .side{position:sticky;top:0;height:100vh;padding:34px 22px;background:#08080A;border-right:1px solid var(--line);display:flex;flex-direction:column;gap:4px}
 .side .brand{display:flex;gap:14px;align-items:center;padding:2px 8px 28px;border-bottom:1px solid var(--line);margin-bottom:22px}
 .side .brand .logo-badge{width:44px;height:44px;border-radius:12px}
@@ -754,7 +754,7 @@ body.glfx .silk::before,body.glfx .silk::after{display:none}
 .navbtn.on{color:#C084FC;border-left-color:var(--violet);background:linear-gradient(90deg,rgba(138,59,195,.18),rgba(45,212,191,.04) 70%,transparent);padding-left:22px}
 .side .spacer{flex:1}
 .side .who{font-size:12px;color:var(--muted);padding:16px 10px 8px;border-top:1px solid var(--line);line-height:1.6}
-.main{padding:64px clamp(24px,5vw,72px) 120px;max-width:1500px;width:100%;margin:0 auto}
+.main{padding:64px clamp(24px,5vw,72px) 120px;max-width:1500px;width:100%;min-width:0;margin:0 auto}
 .page{animation:pageIn .6s cubic-bezier(.22,.61,.36,1) both}
 .hidden{display:none!important}
 @keyframes pageIn{from{opacity:0;transform:translateY(16px)}to{opacity:1;transform:none}}
@@ -770,6 +770,12 @@ body.glfx .silk::before,body.glfx .silk::after{display:none}
 @keyframes marq{from{transform:translateX(0)}to{transform:translateX(-50%)}}
 .grid{display:grid;gap:28px}
 .g4{grid-template-columns:repeat(auto-fit,minmax(205px,1fr))}
+.g6{grid-template-columns:repeat(6,minmax(0,1fr));gap:18px}
+.g6 .stat{min-width:0;padding:26px 20px;min-height:150px}
+.g6 .stat-num{font-size:44px;top:14px;right:16px}
+.g6 .stat b{font-size:38px}
+.g6 .stat span{font-size:10px;letter-spacing:.14em;overflow-wrap:anywhere}
+.stat.clickable{cursor:pointer}
 .g2{grid-template-columns:repeat(auto-fit,minmax(330px,1fr))}
 .g3{grid-template-columns:repeat(auto-fit,minmax(265px,1fr))}
 .stat{padding:36px 32px;border-radius:22px;box-shadow:inset 0 1px 0 rgba(255,255,255,.06);background:var(--panel);border:1px solid var(--line);position:relative;overflow:hidden;transition:border-color .45s,transform .45s,box-shadow .45s;min-height:184px;display:flex;flex-direction:column;justify-content:flex-end;animation:fadeRise .8s cubic-bezier(.22,.61,.36,1) both}
@@ -909,6 +915,10 @@ details summary{color:#C084FC}
  .bottomnav button{flex:0 0 auto;position:relative;min-width:56px;border:0;background:transparent;border-radius:14px;padding:8px 6px;font-size:9.5px;letter-spacing:.12em;text-transform:uppercase;font-weight:700;color:var(--faint);cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;min-height:56px;font-family:var(--sans)}
  .bottomnav button.on{min-width:78px;color:#E9D5FF;background:linear-gradient(145deg,rgba(138,59,195,.38),rgba(45,212,191,.16));box-shadow:inset 0 0 0 1px rgba(192,132,252,.35)}
  .hero-card{padding:30px 24px}.card{padding:26px 22px}
+ .g6{grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+ .g6 .stat{min-height:120px;padding:20px 16px}
+ .g6 .stat b{font-size:32px}
+ .hero-card p{font-size:13px;overflow-wrap:anywhere}
 }
 .qstat{transition:border-color .35s,transform .35s}
 .qstat:hover{border-color:rgba(168,85,247,.4);transform:translateY(-3px)}
@@ -1045,13 +1055,13 @@ details summary{color:#C084FC}
   <section id="page-dashboard" class="page">
     <div class="hero-card silk"><span class="eyebrow violet" style="position:relative;z-index:1">Dashboard · Today</span><h3 id="hospName">Hospital</h3><p id="hospLine"></p><p class="small" style="opacity:.9">Today at a glance — messages, calls, follow-ups and alerts.</p></div>
     <div class="marquee"><div class="marquee-track">Medicine Reminders &nbsp;·&nbsp; Follow-up Care &nbsp;·&nbsp; Report Alerts &nbsp;·&nbsp; Voice Calls &nbsp;·&nbsp; Red Alerts Only When Needed &nbsp;·&nbsp; Medicine Reminders &nbsp;·&nbsp; Follow-up Care &nbsp;·&nbsp; Report Alerts &nbsp;·&nbsp; Voice Calls &nbsp;·&nbsp; Red Alerts Only When Needed &nbsp;·&nbsp;</div></div>
-    <div class="grid g4" style="margin-top:18px">
-      <div class="stat s-teal"><i class="stat-num">01</i><b id="stPatients">0</b><span>Total Patients</span></div>
-      <div class="stat s-blue"><i class="stat-num">02</i><b id="stMsg">0</b><span>Messages Today</span></div>
-      <div class="stat s-cyan"><i class="stat-num">03</i><b id="stReplies">0</b><span>Patient Replies Today</span></div>
-      <div class="stat s-orange"><i class="stat-num">04</i><b id="stFu">0</b><span>Follow-ups Today</span></div>
-      <div class="stat s-violet"><i class="stat-num">05</i><b id="stCalls">0</b><span>Calls Today</span></div>
-      <div class="stat s-pink"><i class="stat-num">06</i><b id="stAlert">0</b><span>Active Red Alerts</span></div>
+    <div class="grid g6" style="margin-top:18px">
+      <div class="stat s-teal clickable" title="Open Patients" onclick="showPage('patients')"><i class="stat-num">01</i><b id="stPatients">0</b><span>Total Patients</span></div>
+      <div class="stat s-blue clickable" title="Open Messages" onclick="showPage('messages')"><i class="stat-num">02</i><b id="stMsg">0</b><span>Messages Today</span></div>
+      <div class="stat s-cyan clickable" title="Open Messages" onclick="showPage('messages')"><i class="stat-num">03</i><b id="stReplies">0</b><span>Patient Replies Today</span></div>
+      <div class="stat s-orange clickable" title="Open Patients" onclick="showPage('patients')"><i class="stat-num">04</i><b id="stFu">0</b><span>Follow-ups Today</span></div>
+      <div class="stat s-violet clickable" title="Open Calls" onclick="showPage('calls')"><i class="stat-num">05</i><b id="stCalls">0</b><span>Calls Today</span></div>
+      <div class="stat s-pink clickable" title="Open Alerts" onclick="showPage('alerts')"><i class="stat-num">06</i><b id="stAlert">0</b><span>Active Red Alerts</span></div>
     </div>
     <div class="glass card"><span class="eyebrow">Today's List</span><h3>Messages Going Today</h3><div class="timeline" id="todayMsgs">—</div></div>
     <div class="grid g2">
