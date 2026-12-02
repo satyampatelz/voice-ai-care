@@ -81,7 +81,15 @@ def init_db():
                  "ALTER TABLE staff ADD COLUMN password TEXT",
                  "ALTER TABLE reports ADD COLUMN result TEXT",
                  "ALTER TABLE reports ADD COLUMN role TEXT",
-                 "ALTER TABLE reports ADD COLUMN file_name TEXT"):
+                 "ALTER TABLE reports ADD COLUMN file_name TEXT",
+                 "ALTER TABLE sessions ADD COLUMN staff_id TEXT",
+                 "ALTER TABLE activity ADD COLUMN actor_name TEXT",
+                 "ALTER TABLE activity ADD COLUMN actor_id TEXT",
+                 "ALTER TABLE activity ADD COLUMN actor_role TEXT",
+                 "ALTER TABLE activity ADD COLUMN patient_pk INTEGER",
+                 "ALTER TABLE activity ADD COLUMN patient_id TEXT",
+                 "ALTER TABLE reports ADD COLUMN description TEXT",
+                 "ALTER TABLE reports ADD COLUMN staff_id TEXT"):
         try: c.execute(stmt)
         except Exception: pass
     conn.commit()
@@ -101,9 +109,21 @@ def make_patient_id(conn, hospital_pk, name, age, gender):
         pid = f"{base}-{n}"; n += 1
     return pid
 
-def log_activity(conn, hospital_pk, who, what):
-    conn.execute("INSERT INTO activity(hospital_pk,who,what,created_at) VALUES(?,?,?,?)",
-                 (hospital_pk,who,what,now_iso()))
+def log_activity(conn, hospital_pk, who, what, sess=None, patient_pk=None, patient_id=""):
+    actor_name, actor_id, actor_role = who, "", ""
+    if sess:
+        actor_role = sess.get("role") or ""
+        actor_id = sess.get("staff_id") or ""
+        actor_name = "Doctor" if actor_role == "Doctor" else (sess.get("who") or who)
+    elif who and not str(who).startswith("Doctor"):
+        try:
+            st = conn.execute("SELECT staff_id, role FROM staff WHERE hospital_pk=? AND name=? ORDER BY id LIMIT 1", (hospital_pk, who)).fetchone()
+            if st: actor_id, actor_role = st["staff_id"] or "", st["role"] or ""
+        except Exception: pass
+    elif who:
+        actor_name, actor_role = "Doctor", "Doctor"
+    conn.execute("INSERT INTO activity(hospital_pk,who,what,created_at,actor_name,actor_id,actor_role,patient_pk,patient_id) VALUES(?,?,?,?,?,?,?,?,?)",
+                 (hospital_pk,who,what,now_iso(),actor_name,actor_id,actor_role,patient_pk,patient_id or ""))
 
 
 def make_otp(conn, kind, identifier):
@@ -210,10 +230,10 @@ class Handler(BaseHTTPRequestHandler):
         if "vc_token" not in ck: return None
         row = conn.execute("SELECT * FROM sessions WHERE token=?", (ck["vc_token"].value,)).fetchone()
         return dict(row) if row else None
-    def new_session(self, conn, hospital_pk, who, role):
+    def new_session(self, conn, hospital_pk, who, role, staff_id=""):
         token = secrets.token_hex(16)
-        conn.execute("INSERT INTO sessions(token,hospital_pk,who,role,created_at) VALUES(?,?,?,?,?)",
-                     (token,hospital_pk,who,role,now_iso())); conn.commit()
+        conn.execute("INSERT INTO sessions(token,hospital_pk,who,role,created_at,staff_id) VALUES(?,?,?,?,?,?)",
+                     (token,hospital_pk,who,role,now_iso(),staff_id or "")); conn.commit()
         return f"vc_token={token}; Path=/; HttpOnly; SameSite=Lax"
 
     def do_GET(self):
@@ -258,7 +278,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/me":
                 if not sess: return self.send_json({"error":"Not logged in"},401)
                 h = conn.execute("SELECT * FROM hospitals WHERE id=?", (sess["hospital_pk"],)).fetchone()
-                return self.send_json({"who":sess["who"],"role":sess["role"],
+                return self.send_json({"who":sess["who"],"role":sess["role"],"staff_id":sess.get("staff_id") or "",
                     "hospital":{"name":h["name"],"address":h["address"],"mobile":h["mobile"],"hospital_id":h["hospital_id"]}})
             if not sess: return self.send_json({"error":"Not logged in"},401)
             hid = sess["hospital_pk"]
@@ -306,7 +326,8 @@ class Handler(BaseHTTPRequestHandler):
                     "calls":[dict(r) for r in conn.execute("SELECT * FROM calls WHERE patient_pk=? ORDER BY id DESC LIMIT 50",(ppk,))],
                     "summaries":[dict(r) for r in conn.execute("SELECT * FROM summaries WHERE patient_pk=? ORDER BY id DESC LIMIT 50",(ppk,))],
                     "alerts":[dict(r) for r in conn.execute("SELECT * FROM alerts WHERE patient_pk=? ORDER BY id DESC LIMIT 50",(ppk,))],
-                    "reports":[dict(r) for r in conn.execute("SELECT * FROM reports WHERE patient_pk=? ORDER BY id DESC LIMIT 50",(ppk,))]})
+                    "reports":[dict(r) for r in conn.execute("SELECT * FROM reports WHERE patient_pk=? ORDER BY id DESC LIMIT 50",(ppk,))],
+                    "history":[dict(r) for r in conn.execute("SELECT * FROM activity WHERE hospital_pk=? AND (patient_pk=? OR patient_id=?) ORDER BY id DESC LIMIT 50",(hid,ppk,p["patient_id"]))]})
             if path == "/api/messages":
                 rows=[dict(r) for r in conn.execute("SELECT * FROM messages WHERE hospital_pk=? ORDER BY id DESC LIMIT 200",(hid,))]
                 return self.send_json({"messages":rows})
@@ -326,6 +347,7 @@ class Handler(BaseHTTPRequestHandler):
                     d=dict(r); d.pop("password",None); rows.append(d)
                 return self.send_json({"staff":rows})
             if path == "/api/activity":
+                if sess["role"]!="Doctor": return self.send_json({"error":"Doctor only"},403)
                 return self.send_json({"activity":[dict(r) for r in conn.execute("SELECT * FROM activity WHERE hospital_pk=? ORDER BY id DESC LIMIT 100",(hid,))]})
             if path == "/api/summaries":
                 return self.send_json({"summaries":[dict(r) for r in conn.execute("SELECT * FROM summaries WHERE hospital_pk=? ORDER BY id DESC LIMIT 50",(hid,))]})
@@ -352,8 +374,8 @@ class Handler(BaseHTTPRequestHandler):
                 if len(matches) > 1: return self.send_json({"error":"This Staff ID exists in more than one hospital. Ask the doctor for a different Staff ID."},401)
                 s = matches[0]
                 if not s["login_on"]: return self.send_json({"error":"Your login is OFF. Please contact the doctor."},403)
-                cookie = self.new_session(conn, s["hospital_pk"], s["name"], s["role"])
-                log_activity(conn,s["hospital_pk"],s["name"],f"Staff logged in ({s['role']})"); conn.commit()
+                cookie = self.new_session(conn, s["hospital_pk"], s["name"], s["role"], s["staff_id"])
+                log_activity(conn,s["hospital_pk"],s["name"],f"Staff logged in ({s['role']})",sess={"who":s["name"],"role":s["role"],"staff_id":s["staff_id"]}); conn.commit()
                 return self.send_json({"ok":True,"role":s["role"]},cookie=cookie)
             if path == "/api/register":
                 name=(body.get("name") or "").strip(); hid_str=(body.get("hospital_id") or "").strip().lower()
@@ -411,7 +433,7 @@ class Handler(BaseHTTPRequestHandler):
                 conn.execute("""INSERT INTO messages(hospital_pk,patient_pk,patient_id,type,body,status,automatic,scheduled_at,created_by,created_at)
                   VALUES(?,?,?,?,?,'Scheduled',1,?,'System',?)""",
                   (hid,ppk,pid,"Medicine Reminder",f"Namaste {name.split()[0]} ji, {body.get('disease','')} ki dawai time par le lein. - {(conn.execute('SELECT name FROM hospitals WHERE id=?',(hid,)).fetchone() or {'name':'Your Hospital'})['name']}",now_iso(),now_iso()))
-                log_activity(conn,hid,who,f"Added patient {name} ({pid})"); conn.commit()
+                log_activity(conn,hid,who,f"Added patient {name} ({pid})",sess=sess,patient_pk=ppk,patient_id=pid); conn.commit()
                 return self.send_json({"ok":True,"patient_id":pid,"id":ppk})
             m = re.match(r"/api/patients/(\d+)/(stop|report)$", path)
             if m:
@@ -420,21 +442,23 @@ class Handler(BaseHTTPRequestHandler):
                 if m.group(2)=="stop":
                     conn.execute("UPDATE patients SET messages_off=1 WHERE id=?", (ppk,))
                     conn.execute("UPDATE messages SET status='Stopped' WHERE patient_pk=? AND status='Scheduled'", (ppk,))
-                    log_activity(conn,hid,who,f"Stopped all messages for {p['patient_id']}")
+                    log_activity(conn,hid,who,f"Stopped all messages for {p['patient_id']}",sess=sess,patient_pk=ppk,patient_id=p["patient_id"])
                 else:
                     test_name=(body.get("test_name") or body.get("report_name") or "").strip()
                     if not test_name: return self.send_json({"error":"Test name is required (e.g. Blood Sugar)."},400)
+                    description=(body.get("description") or "").strip()
+                    if not description: return self.send_json({"error":"Description is required — write what this report is (e.g. Blood Sugar report, Chest X-Ray report)."},400)
                     result=(body.get("result") or "").strip()
                     file_name=(body.get("file_name") or body.get("report_name") or "").strip()
                     uploader = "Doctor" if sess["role"]=="Doctor" else who
                     if file_name:
                         conn.execute("UPDATE patients SET report_name=? WHERE id=?", (file_name,ppk))
-                    conn.execute("INSERT INTO reports(hospital_pk,patient_pk,patient_id,name,created_by,created_at,result,role,file_name) VALUES(?,?,?,?,?,?,?,?,?)",
-                                 (hid,ppk,p["patient_id"],test_name,uploader,now_iso(),result,sess["role"],file_name))
+                    conn.execute("INSERT INTO reports(hospital_pk,patient_pk,patient_id,name,created_by,created_at,result,role,file_name,description,staff_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                                 (hid,ppk,p["patient_id"],test_name,uploader,now_iso(),result,sess["role"],file_name,description,sess.get("staff_id") or ""))
                     conn.execute("""INSERT INTO messages(hospital_pk,patient_pk,patient_id,type,body,status,automatic,scheduled_at,created_by,created_at)
                       VALUES(?,?,?,?,?,'Scheduled',1,?,'System',?)""",
                       (hid,ppk,p["patient_id"],"Report Ready",f"Namaste {p['name'].split()[0]} ji, aapki report taiyaar hai. Kripya hospital aakar le lein.",now_iso(),now_iso()))
-                    log_activity(conn,hid,who,f"{uploader} uploaded test result {test_name} for {p['patient_id']}")
+                    log_activity(conn,hid,who,f"Uploaded test result {test_name} for {p['patient_id']} — {description}",sess=sess,patient_pk=ppk,patient_id=p["patient_id"])
                 conn.commit(); return self.send_json({"ok":True})
             if path == "/api/messages/send":
                 ppk=int(body.get("patient_pk") or 0)
@@ -455,12 +479,13 @@ class Handler(BaseHTTPRequestHandler):
                 else: status = "Failed (Real SMS)"
                 conn.execute("""INSERT INTO messages(hospital_pk,patient_pk,patient_id,type,body,status,automatic,scheduled_at,created_by,created_at)
                   VALUES(?,?,?,?,?,?,0,?,?,?)""",(hid,ppk,p["patient_id"],mtype,text,status,now_iso(),who,now_iso()))
-                log_activity(conn,hid,who,f"Sent {mtype} message to {p['patient_id']} [{status}] {detail}"); conn.commit()
+                log_activity(conn,hid,who,f"Sent {mtype} message to {p['patient_id']} [{status}] {detail}",sess=sess,patient_pk=ppk,patient_id=p["patient_id"]); conn.commit()
                 return self.send_json({"ok":True,"status":status,"detail":detail})
             m = re.match(r"/api/messages/(\d+)/stop$", path)
             if m:
+                _msg=conn.execute("SELECT patient_pk, patient_id FROM messages WHERE id=? AND hospital_pk=?", (int(m.group(1)),hid)).fetchone()
                 conn.execute("UPDATE messages SET status='Stopped' WHERE id=? AND hospital_pk=? AND status='Scheduled'", (int(m.group(1)),hid))
-                log_activity(conn,hid,who,f"Stopped scheduled message #{m.group(1)}"); conn.commit()
+                log_activity(conn,hid,who,f"Stopped scheduled message #{m.group(1)}",sess=sess,patient_pk=(_msg["patient_pk"] if _msg else None),patient_id=(_msg["patient_id"] if _msg else "")); conn.commit()
                 return self.send_json({"ok":True})
             if path == "/api/reply/simulate":
                 ppk=int(body.get("patient_pk") or 0); text=(body.get("text") or "").strip()
@@ -472,7 +497,7 @@ class Handler(BaseHTTPRequestHandler):
                 if serious:
                     conn.execute("INSERT INTO alerts(hospital_pk,patient_pk,patient_id,text,created_at,source) VALUES(?,?,?,?,?,'Message')",
                         (hid,ppk,p["patient_id"],f"ALERT: {p['name']} — \"{text}\"",now_iso()))
-                log_activity(conn,hid,who,f"Patient reply simulated for {p['patient_id']}"+(" (ALERT)" if serious else "")); conn.commit()
+                log_activity(conn,hid,who,f"Patient reply simulated for {p['patient_id']}"+(" (ALERT)" if serious else ""),sess=sess,patient_pk=ppk,patient_id=p["patient_id"]); conn.commit()
                 return self.send_json({"ok":True,"alert":serious})
             if path == "/api/calls":
                 ppk=int(body.get("patient_pk") or 0)
@@ -494,12 +519,13 @@ class Handler(BaseHTTPRequestHandler):
                 if serious:
                     conn.execute("INSERT INTO alerts(hospital_pk,patient_pk,patient_id,text,created_at,source) VALUES(?,?,?,?,?,'Call')",
                         (hid,ppk,p["patient_id"],f"CALL ALERT: {p['name']} — \"{patient_text[:160]}\"",now_iso()))
-                log_activity(conn,hid,who,f"Voice call ({ctype}) to {p['patient_id']}"+(" (ALERT)" if serious else "")); conn.commit()
+                log_activity(conn,hid,who,f"Voice call ({ctype}) to {p['patient_id']}"+(" (ALERT)" if serious else ""),sess=sess,patient_pk=ppk,patient_id=p["patient_id"]); conn.commit()
                 return self.send_json({"ok":True,"call_id":cid,"alert":serious,"summary":summary})
             m = re.match(r"/api/alerts/(\d+)/resolve$", path)
             if m:
+                _al=conn.execute("SELECT patient_pk, patient_id FROM alerts WHERE id=? AND hospital_pk=?", (int(m.group(1)),hid)).fetchone()
                 conn.execute("UPDATE alerts SET resolved=1, seen=1 WHERE id=? AND hospital_pk=?", (int(m.group(1)),hid))
-                log_activity(conn,hid,who,f"Resolved alert #{m.group(1)}"); conn.commit()
+                log_activity(conn,hid,who,f"Resolved alert #{m.group(1)}",sess=sess,patient_pk=(_al["patient_pk"] if _al else None),patient_id=(_al["patient_id"] if _al else "")); conn.commit()
                 return self.send_json({"ok":True})
             if path == "/api/settings":
                 allowed = ["sms_provider","sms_sid","sms_token","sms_from","call_provider","call_sid","call_token","call_from"]
@@ -508,7 +534,7 @@ class Handler(BaseHTTPRequestHandler):
                     if v and "••••" not in v:
                         conn.execute("INSERT INTO settings(hospital_pk,key,value) VALUES(?,?,?) ON CONFLICT(hospital_pk,key) DO UPDATE SET value=excluded.value",
                                      (hid,k,v))
-                log_activity(conn,hid,who,"Updated provider settings"); conn.commit()
+                log_activity(conn,hid,who,"Updated provider settings",sess=sess); conn.commit()
                 return self.send_json({"ok":True})
             if path == "/api/settings/test-call":
                 s = get_settings(conn, hid)
@@ -521,7 +547,7 @@ class Handler(BaseHTTPRequestHandler):
                 to = (body.get("to") or "").strip()
                 if not to: return self.send_json({"ok":False,"message":"Enter a mobile number to send the test SMS to."})
                 ok, detail = try_twilio_sms(s, to, "Voice AI Care test SMS from your hospital laptop app.")
-                log_activity(conn,hid,who,f"Test SMS to {to}: {detail}"); conn.commit()
+                log_activity(conn,hid,who,f"Test SMS to {to}: {detail}",sess=sess); conn.commit()
                 if ok: return self.send_json({"ok":True,"message":"Real test SMS sent. "+detail})
                 if "Keys not added" in detail:
                     return self.send_json({"ok":False,"message":"Keys not added — message simulated. Add Twilio SID, token and from-number above, Save, then test again."})
@@ -542,7 +568,7 @@ class Handler(BaseHTTPRequestHandler):
                 if len(spw) < 4: return self.send_json({"error":"Staff password must be at least 4 characters."},400)
                 conn.execute("INSERT INTO staff(hospital_pk,name,mobile,role,login_on,staff_id,password) VALUES(?,?,?,?,1,?,?)",
                     (hid,sname,(body.get("mobile") or "").strip(),role,sid,hash_pw(spw,sid)))
-                log_activity(conn,hid,who,f"Added staff {sname} ({role}, ID {sid})"); conn.commit()
+                log_activity(conn,hid,who,f"Added staff {sname} ({role}, ID {sid})",sess=sess); conn.commit()
                 return self.send_json({"ok":True,"staff_id":sid})
             m = re.match(r"/api/staff/(\d+)/reset-password$", path)
             if m:
@@ -552,7 +578,7 @@ class Handler(BaseHTTPRequestHandler):
                 npw=body.get("new_password") or ""
                 if len(npw) < 4: return self.send_json({"error":"New password must be at least 4 characters."},400)
                 conn.execute("UPDATE staff SET password=? WHERE id=?", (hash_pw(npw,s["staff_id"]),s["id"]))
-                log_activity(conn,hid,who,f"Reset password for staff {s['name']} ({s['staff_id']})"); conn.commit()
+                log_activity(conn,hid,who,f"Reset password for staff {s['name']} ({s['staff_id']})",sess=sess); conn.commit()
                 return self.send_json({"ok":True})
             m = re.match(r"/api/staff/(\d+)/toggle$", path)
             if m:
@@ -561,7 +587,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not s: return self.send_json({"error":"Staff not found"},404)
                 newv = 0 if s["login_on"] else 1
                 conn.execute("UPDATE staff SET login_on=? WHERE id=?", (newv,s["id"]))
-                log_activity(conn,hid,who,f"Staff {s['name']} login {'ON' if newv else 'OFF'}"); conn.commit()
+                log_activity(conn,hid,who,f"Staff {s['name']} login {'ON' if newv else 'OFF'}",sess=sess); conn.commit()
                 return self.send_json({"ok":True,"login_on":newv})
             return self.send_json({"error":"Not found"},404)
         finally: conn.close()
@@ -574,6 +600,8 @@ class Handler(BaseHTTPRequestHandler):
             m=re.match(r"/api/patients/(\d+)$",path)
             if not m: return self.send_json({"error":"Not found"},404)
             ppk=int(m.group(1))
+            _p=conn.execute("SELECT * FROM patients WHERE id=? AND hospital_pk=?",(ppk,sess["hospital_pk"])).fetchone()
+            if not _p: return self.send_json({"error":"Patient not found"},404)
             times=[t for t in (body.get("medicine_times") or []) if t][:3]
             conn.execute("""UPDATE patients SET name=?,age=?,gender=?,mobile=?,disease=?,medicine_times=?,medicine_end=?,
               language=?,followup_days=?,followup_at=?,weight=?,height=?,address=?,report_name=? WHERE id=? AND hospital_pk=?""",
@@ -581,7 +609,7 @@ class Handler(BaseHTTPRequestHandler):
                body.get("disease") or "",json.dumps(times),body.get("medicine_end") or "",body.get("language") or "Hindi",
                int(body.get("followup_days") or 7),body.get("followup_at") or "",body.get("weight") or "",body.get("height") or "",
                body.get("address") or "",body.get("report_name") or "",ppk,sess["hospital_pk"]))
-            log_activity(conn,sess["hospital_pk"],sess["who"],f"Edited patient #{ppk}"); conn.commit()
+            log_activity(conn,sess["hospital_pk"],sess["who"],f"Edited patient {_p['name']} ({_p['patient_id']})",sess=sess,patient_pk=ppk,patient_id=_p["patient_id"]); conn.commit()
             return self.send_json({"ok":True})
         finally: conn.close()
 
@@ -1372,7 +1400,7 @@ function renderPatient(){
   $('patHeader').innerHTML='<div class="rowflex"><div class="avatar" style="width:72px;height:72px;font-size:26px">'+initials(p.name)+'</div><div style="flex:1;min-width:220px"><span class="eyebrow">Patient</span><h2 class="serif" style="margin:0 0 8px;font-size:34px;line-height:1.15">'+esc(p.name)+'</h2><span class="pid-label">'+esc(p.patient_id)+'</span> <span class="badge grey">'+esc(p.disease||'—')+'</span> <span class="badge">'+esc(p.language)+'</span> <span class="badge '+(p.consent?'green':'amber')+'">'+(p.consent?'Consent: Yes':'Consent: Not recorded')+'</span>'+(p.messages_off?' <span class="badge red">Messages OFF</span>':'')+'<div class="muted small" style="margin-top:8px">Age '+p.age+' · '+esc(p.gender)+' · Mobile '+esc(p.mobile)+'<br>Follow-up: '+esc((p.followup_at||'—').replace('T',' '))+'</div></div></div>'
   +'<div class="qstats"><div class="qstat"><b style="color:var(--teal)">'+((p.medicine_times||[]).length)+'</b><span>Medicine Times / Day</span></div><div class="qstat"><b style="color:#93C5FD">'+sentCount+'</b><span>Messages Sent</span></div><div class="qstat"><b style="color:#C084FC">'+CURPAT.calls.length+'</b><span>Calls Done</span></div><div class="qstat"><b style="color:var(--red)">'+activeAlerts+'</b><span>Active Alerts</span></div></div>'
   +'<div style="margin-top:18px"><button class="btn violet" onclick="startCallFor('+p.id+')">Call Patient</button>'+((ME&&ME.role!=='Doctor')?'':'<button class="btn" onclick="goSendMessage('+p.id+')">Send Message</button>')+'<button class="btn alt" onclick="CURTAB=\'edit\';renderPatient()">Edit</button><button class="btn red" onclick="stopAll('+p.id+')">Stop All Messages</button></div>';
-  let tabs=[['overview','Overview'],['medicine','Medicine'],['messages','Messages'],['calls','Calls'],['reports','Test Results'],['edit','Edit']];
+  let tabs=[['overview','Overview'],['medicine','Medicine'],['messages','Messages'],['calls','Calls'],['reports','Test Results'],['history','History'],['edit','Edit']];
   $('patTabs').innerHTML=tabs.map(t=>'<div class="ptab '+(CURTAB===t[0]?'on':'')+'" onclick="CURTAB=\''+t[0]+'\';renderPatient()">'+t[1]+'</div>').join('');
   let b=$('patTabBody');
   if(CURTAB==='overview'){
@@ -1394,7 +1422,9 @@ function renderPatient(){
   } else if(CURTAB==='calls'){
     b.innerHTML='<div class="glass card"><span class="eyebrow">Voice Calls</span><h3>Call Log — this patient</h3><button class="btn violet" onclick="startCallFor('+p.id+')">Call Patient</button>'+(CURPAT.calls.length?CURPAT.calls.map(callHtml).join(''):'<div class="empty" style="margin-top:16px"><b>No calls yet</b>Press Call Patient to start the first voice call test.</div>')+'</div>';
   } else if(CURTAB==='reports'){
-    b.innerHTML='<div class="glass card"><span class="eyebrow">Test Results</span><h3>Test Results — this patient</h3>'+(CURPAT.reports.length?CURPAT.reports.map(r=>'<div class="titem"><b>'+esc(r.name)+'</b>'+(r.result?'<br>Result: '+esc(r.result):'')+(r.file_name?'<br><small class="muted">File: '+esc(r.file_name)+'</small>':'')+'<br><small class="muted">Uploaded by '+esc(r.created_by==='Doctor'?'Doctor':((r.created_by||'')+(r.role?' ('+r.role+')':'')))+' — '+esc((r.created_at||'').replace('T',' '))+'</small></div>').join(''):(p.report_name?'<div class="titem"><b>'+esc(p.report_name)+'</b></div>':'<div class="empty"><b>No test results yet</b>Upload the first test result below — a Report Ready message is scheduled automatically.</div>'))+'<h4>Upload Test Result</h4><label>Test Name</label><input id="repTest" placeholder="e.g. Blood Sugar, X-Ray"><label>Result</label><input id="repResult" placeholder="e.g. Fasting 118 mg/dL"><label>Report Photo / File Name (optional)</label><input id="repFile" placeholder="blood-test.pdf"><button class="btn small" onclick="addReport('+p.id+')">Upload Test Result (auto Report Ready message)</button></div>';
+    b.innerHTML='<div class="glass card"><span class="eyebrow">Test Results</span><h3>Test Results — this patient</h3>'+(CURPAT.reports.length?CURPAT.reports.map(r=>'<div class="titem"><b>'+esc(r.name)+'</b>'+(r.description?'<br>'+esc(r.description):'')+(r.result?'<br>Result: '+esc(r.result):'')+(r.file_name?'<br><small class="muted">File: '+esc(r.file_name)+'</small>':'')+'<br><small class="muted">Uploaded by '+esc(r.created_by==='Doctor'?'Doctor':((r.created_by||'')+(r.staff_id?' ('+r.staff_id+(r.role?', '+r.role:'')+')':(r.role?' ('+r.role+')':''))))+' — '+esc((r.created_at||'').replace('T',' '))+'</small></div>').join(''):(p.report_name?'<div class="titem"><b>'+esc(p.report_name)+'</b></div>':'<div class="empty"><b>No test results yet</b>Upload the first test result below — a Report Ready message is scheduled automatically.</div>'))+'<h4>Upload Test Result</h4><label>Test Name</label><input id="repTest" placeholder="e.g. Blood Sugar, X-Ray"><label>Description — what is this report? (required)</label><input id="repDesc" placeholder="What is this report? e.g. Blood Sugar report, Chest X-Ray report"><label>Result</label><input id="repResult" placeholder="e.g. Fasting 118 mg/dL"><label>Report Photo / File Name (optional)</label><input id="repFile" placeholder="blood-test.pdf"><div class="err" id="repErr"></div><button class="btn small" onclick="addReport('+p.id+')">Upload Test Result (auto Report Ready message)</button></div>';
+  } else if(CURTAB==='history'){
+    b.innerHTML='<div class="glass card"><span class="eyebrow">History</span><h3>Change History — this patient</h3>'+((CURPAT.history||[]).length?CURPAT.history.map(a=>'<div class="titem"><b>'+esc(a.what)+'</b><br><small class="muted">Changed by '+esc(actorLabel(a))+' — '+esc((a.created_at||'').replace('T',' '))+'</small></div>').join(''):'<div class="empty"><b>No changes yet</b>Report uploads and edits for this patient will appear here with who made them.</div>')+'</div>';
   } else if(CURTAB==='edit'){
     b.innerHTML='<div class="glass card"><h3>Edit Patient</h3><div class="fgrid">'
     +fld('e_name','Name',p.name)+fld('e_age','Age',p.age,'number')
@@ -1420,7 +1450,7 @@ async function saveEdit(id){
 }
 async function sendMsg(id,type){try{let d=await api('/api/messages/send','POST',{patient_pk:id,type});alert(type+' — '+d.status+'. '+d.detail);if(CURPAT&&CURPAT.patient.id===id)openPatient(id);loadDash()}catch(e){alert(e.message)}}
 async function customMsg(id){let t=prompt('Custom message text:');if(!t)return;try{let d=await api('/api/messages/send','POST',{patient_pk:id,type:'Custom',body:t});alert('Custom message — '+d.status)}catch(e){alert(e.message)}}
-async function addReport(id){let t=$('repTest')?$('repTest').value.trim():'';if(!t){alert('Test name is required (e.g. Blood Sugar).');return}try{await api('/api/patients/'+id+'/report','POST',{test_name:t,result:$('repResult')?$('repResult').value.trim():'',file_name:$('repFile')?$('repFile').value.trim():''});alert('Test result uploaded. Report Ready message scheduled.');openPatient(id)}catch(e){alert(e.message)}}
+async function addReport(id){err('repErr','');let t=$('repTest')?$('repTest').value.trim():'';if(!t){err('repErr','Test name is required (e.g. Blood Sugar).');return}let ds=$('repDesc')?$('repDesc').value.trim():'';if(!ds){err('repErr','Description is required — write what this report is (e.g. Blood Sugar report, Chest X-Ray report).');return}try{await api('/api/patients/'+id+'/report','POST',{test_name:t,description:ds,result:$('repResult')?$('repResult').value.trim():'',file_name:$('repFile')?$('repFile').value.trim():''});alert('Test result uploaded. Report Ready message scheduled.');openPatient(id)}catch(e){err('repErr',e.message)}}
 async function stopAll(id){if(!confirm('Stop all messages for this patient?'))return;await api('/api/patients/'+id+'/stop','POST',{});loadPatients();if(CURPAT&&CURPAT.patient.id===id)openPatient(id)}
 async function simulateReply(id){let t=$('replyBox').value;if(!t)return;let d=await api('/api/reply/simulate','POST',{patient_pk:id,text:t});alert(d.alert?'RED ALERT created! Check Alerts.':'Reply saved quietly (no alert).');openPatient(id);loadDash()}
 /* ---------- Messages page ---------- */
@@ -1584,7 +1614,8 @@ function staffRoleChanged(){$('st_role_custom_wrap').classList.toggle('hidden',$
 async function addStaff(){let role=$('st_role').value==='Other'?$('st_role_custom').value.trim():$('st_role').value;if(!role){alert('Please type the role');return}try{let d=await api('/api/staff','POST',{name:$('st_name').value.trim(),staff_id:$('st_sid').value.trim(),password:$('st_pw').value,mobile:$('st_mobile').value.trim(),role:role});alert('Staff added. Tell them: Staff ID = '+d.staff_id+' (password is the one you set).');$('st_name').value='';$('st_sid').value='';$('st_pw').value='';$('st_mobile').value='';$('st_role_custom').value='';$('st_role').value='Doctor';staffRoleChanged();loadStaff()}catch(e){alert(e.message)}}
 async function toggleStaff(id){await api('/api/staff/'+id+'/toggle','POST',{});loadStaff()}
 async function resetStaffPw(id){let np=prompt('New password for this staff member (min 4 characters):');if(!np)return;try{await api('/api/staff/'+id+'/reset-password','POST',{new_password:np});alert('Password reset. Tell the staff member the new password.')}catch(e){alert(e.message)}}
-async function loadAct(){let d=await api('/api/activity');$('actList').innerHTML=d.activity.length?d.activity.map(a=>'<div class="titem"><b>'+esc(a.who)+'</b> — '+esc(a.what)+'<br><small class="muted">'+esc(a.created_at)+'</small></div>').join(''):'No activity yet.'}
+function actorLabel(a){let n=a.actor_name||a.who||'';if(a.actor_id)return n+' ('+a.actor_id+(a.actor_role?', '+a.actor_role:'')+')';return n}
+async function loadAct(){let d=await api('/api/activity');$('actList').innerHTML=d.activity.length?d.activity.map(a=>'<div class="titem"><b>'+esc(a.what)+'</b><br><small class="muted">Changed by '+esc(actorLabel(a))+' — '+esc((a.created_at||'').replace('T',' '))+'</small></div>').join(''):'No activity yet.'}
 async function loadSettings(){
   let d=await api('/api/settings');let s=d.settings||{};
   ['sms_provider','sms_sid','sms_token','sms_from','call_provider','call_sid','call_token','call_from'].forEach(k=>{let el=$('set_'+k);if(el&&s[k])el.value=s[k]});
