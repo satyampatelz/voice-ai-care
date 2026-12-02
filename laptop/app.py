@@ -816,21 +816,10 @@ tr:hover td{background:rgba(138,59,195,.05)}
 .eq i{width:6px;border-radius:4px;background:linear-gradient(180deg,var(--teal),var(--violet2));animation:eq .95s ease-in-out infinite}
 @keyframes eq{0%,100%{height:9px}50%{height:32px}}
 .bottomnav{display:none}
-/* ---------- Mobile top bar + slide-in menu drawer (app pages only, after login) ---------- */
-.mtopbar{display:none}
-.drawer-bg{position:fixed;inset:0;background:rgba(3,3,5,.62);backdrop-filter:blur(4px);z-index:70;opacity:0;pointer-events:none;transition:opacity .35s}
-.drawer-bg.open{opacity:1;pointer-events:auto}
-.drawer{position:fixed;top:0;left:0;bottom:0;width:min(300px,84vw);background:#08080A;border-right:1px solid var(--line2);z-index:71;display:flex;flex-direction:column;gap:4px;padding:26px 18px calc(18px + env(safe-area-inset-bottom));transform:translateX(-102%);transition:transform .42s cubic-bezier(.22,.61,.36,1);overflow-y:auto;box-shadow:30px 0 80px rgba(0,0,0,.55)}
-.drawer.open{transform:none}
-.drawer .brand{display:flex;gap:14px;align-items:center;padding:2px 8px 22px;border-bottom:1px solid var(--line);margin-bottom:16px}
-.drawer .brand .logo-badge{width:44px;height:44px;border-radius:12px}
-.drawer h2{margin:0;font-size:14px;letter-spacing:.2em;text-transform:uppercase;font-weight:700;background:linear-gradient(92deg,#FFFFFF 0%,#E9D5FF 30%,#C084FC 55%,#5EEAD4 85%,#FFFFFF 100%);background-size:200% 100%;-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;color:transparent;animation:nameFlow 8s ease-in-out 1s infinite}
-.drawer small{color:var(--faint);letter-spacing:.14em;text-transform:uppercase;font-size:9.5px}
-.drawer .spacer{flex:1}
-.drawer .who{font-size:12px;color:var(--muted);padding:16px 10px 8px;border-top:1px solid var(--line);line-height:1.6}
-.drawer-close{margin-left:auto;width:44px;height:44px;flex:0 0 auto;display:grid;place-items:center;border-radius:12px;border:1px solid var(--line2);background:rgba(255,255,255,.03);color:var(--ink);cursor:pointer}
-body.drawer-open .bottomnav{display:none!important}
-.hambtn{display:none}
+/* ---------- Mobile bottom menu: scrollable, active = colour + label, alerts badge ---------- */
+.bnbadge{position:absolute;top:4px;right:5px;background:linear-gradient(92deg,#B91C1C,#E11D48);color:#fff;font-size:9.5px;font-weight:800;min-width:18px;height:18px;border-radius:999px;display:inline-grid;place-items:center;padding:0 5px;letter-spacing:0}
+.bottomnav button .bnlabel{display:none}
+.bottomnav button.on .bnlabel{display:block}
 /* ---------- Patients split view ---------- */
 .split{display:grid;grid-template-columns:minmax(300px,38%) 1fr;gap:24px;align-items:start}
 .plist-panel{position:sticky;top:24px;max-height:calc(100vh - 48px);display:flex;flex-direction:column;padding:24px;border-radius:20px}
@@ -879,12 +868,10 @@ details summary{color:#C084FC}
  .loginrow{grid-template-columns:1fr}
  .createbox{max-width:none}
  .createbox .cgrid{grid-template-columns:1fr}
- .bottomnav{display:flex;position:fixed;left:10px;right:10px;bottom:10px;z-index:50;background:rgba(10,10,13,.94);backdrop-filter:blur(14px);border:1px solid var(--line2);border-radius:20px;padding:8px;overflow-x:auto;gap:2px}
- .bottomnav button{flex:1;min-width:66px;border:0;background:transparent;border-radius:14px;padding:10px 4px;font-size:9.5px;letter-spacing:.12em;text-transform:uppercase;font-weight:700;color:var(--faint);cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:4px;min-height:52px;font-family:var(--sans)}
- .bottomnav button.on{color:#C084FC;background:rgba(138,59,195,.14)}
- .mtopbar{display:flex;align-items:center;gap:14px;margin:0 0 20px}
- .hambtn{display:inline-flex;align-items:center;justify-content:center;width:46px;height:46px;border-radius:14px;border:1px solid var(--line2);background:rgba(10,10,13,.85);color:var(--ink);cursor:pointer;flex:0 0 auto}
- .mtopbar .mbrand{font-size:13px;letter-spacing:.2em;text-transform:uppercase;font-weight:700;background:linear-gradient(92deg,#FFFFFF,#C084FC 55%,#5EEAD4);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;color:transparent}
+ .bottomnav{display:flex;position:fixed;left:10px;right:10px;bottom:10px;z-index:50;background:rgba(10,10,13,.94);backdrop-filter:blur(14px);border:1px solid var(--line2);border-radius:20px;padding:8px;overflow-x:auto;gap:2px;scrollbar-width:none;-webkit-overflow-scrolling:touch;scroll-behavior:smooth}
+ .bottomnav::-webkit-scrollbar{display:none}
+ .bottomnav button{flex:0 0 auto;position:relative;min-width:56px;border:0;background:transparent;border-radius:14px;padding:8px 6px;font-size:9.5px;letter-spacing:.12em;text-transform:uppercase;font-weight:700;color:var(--faint);cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;min-height:56px;font-family:var(--sans)}
+ .bottomnav button.on{min-width:78px;color:#E9D5FF;background:linear-gradient(145deg,rgba(138,59,195,.38),rgba(45,212,191,.16));box-shadow:inset 0 0 0 1px rgba(192,132,252,.35)}
  .hero-card{padding:30px 24px}.card{padding:26px 22px}
 }
 .qstat{transition:border-color .35s,transform .35s}
@@ -1016,19 +1003,8 @@ details summary{color:#C084FC}
   <button class="navbtn" onclick="logout()"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></svg>Logout</button>
  </aside>
 
- <div class="drawer-bg" id="drawerBg" onclick="closeDrawer()"></div>
- <aside class="drawer" id="drawerMenu" aria-label="Menu">
-  <div class="brand"><div class="logo-badge"><svg width="26" height="26" viewBox="0 0 24 24" fill="none"><path d="M12 21s-7.5-4.9-9.7-9.2C.7 8.6 2.6 5 6.1 5c2 0 3.4 1.1 4.2 2.4l1.7 2.6 1.7-2.6C14.5 6.1 15.9 5 17.9 5c3.5 0 5.4 3.6 3.8 6.8C19.5 16.1 12 21 12 21z" fill="#fff"/><path d="M4 12h4l2-4 3 7 2-3h5" stroke="#0f766e" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
-  <div><h2>Voice AI Care</h2><small>Care, on time</small></div>
-  <button class="drawer-close" onclick="closeDrawer()" aria-label="Close menu"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
-  <div id="drawerNav"></div>
-  <div class="spacer"></div>
-  <div class="who" id="drawerWho"></div>
-  <button class="navbtn" onclick="logout()"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></svg>Logout</button>
- </aside>
 
  <main class="main">
-  <div class="mtopbar"><button class="hambtn" onclick="openDrawer()" aria-label="Open menu"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button><span class="mbrand">Voice AI Care</span></div>
   <!-- DASHBOARD -->
   <section id="page-dashboard" class="page">
     <div class="hero-card silk"><span class="eyebrow violet" style="position:relative;z-index:1">Dashboard · Today</span><h3 id="hospName">Hospital</h3><p id="hospLine"></p><p class="small" style="opacity:.9">Today at a glance — messages, calls, follow-ups and alerts.</p></div>
@@ -1267,18 +1243,14 @@ async function logout(){try{await api('/api/logout','POST',{})}catch(e){} locati
 function buildNav(){
   let items=NAV.filter(n=>!(n[0]==='staff'&&ME.role!=='Doctor'));
   $('sideNav').innerHTML=items.map(n=>'<button class="navbtn" data-nav="'+n[0]+'" onclick="showPage(\''+n[0]+'\')">'+icon(n[2])+esc(n[1])+(n[0]==='alerts'?'<span class="navbadge hidden" id="alertBadge">0</span>':'')+'</button>').join('');
-  $('bottomNav').innerHTML=items.map(n=>'<button data-nav="'+n[0]+'" onclick="showPage(\''+n[0]+'\')">'+icon(n[2],20)+esc(n[1])+'</button>').join('');
-  $('drawerNav').innerHTML=items.map(n=>'<button class="navbtn" data-nav="'+n[0]+'" onclick="showPage(\''+n[0]+'\')">'+icon(n[2])+esc(n[1])+(n[0]==='alerts'?'<span class="navbadge hidden" id="alertBadgeD">0</span>':'')+'</button>').join('');
+  $('bottomNav').innerHTML=items.map(n=>'<button data-nav="'+n[0]+'" onclick="showPage(\''+n[0]+'\')">'+icon(n[2],22)+'<span class="bnlabel">'+esc(n[1])+'</span>'+(n[0]==='alerts'?'<span class="bnbadge hidden" id="alertBadgeB">0</span>':'')+'</button>').join('');
 }
-function updateAlertBadge(n){['alertBadge','alertBadgeD'].forEach(id=>{let b=$(id);if(!b)return;b.textContent=n;b.classList.toggle('hidden',!n)})}
-function openDrawer(){$('drawerMenu').classList.add('open');$('drawerBg').classList.add('open');document.body.classList.add('drawer-open');document.body.style.overflow='hidden'}
-function closeDrawer(){let d=$('drawerMenu'),b=$('drawerBg');if(d)d.classList.remove('open');if(b)b.classList.remove('open');document.body.classList.remove('drawer-open');document.body.style.overflow=''}
+function updateAlertBadge(n){['alertBadge','alertBadgeB'].forEach(id=>{let b=$(id);if(!b)return;b.textContent=n;b.classList.toggle('hidden',!n)})}
 async function enterApp(){
   ME=await api('/api/me');
   $('authView').classList.add('hidden');$('appView').classList.remove('hidden');
   buildNav();
   $('sideWho').textContent='Logged in: '+ME.who+' ('+ME.role+')';
-  $('drawerWho').textContent='Logged in: '+ME.who+' ('+ME.role+')';
   $('hospName').textContent=ME.hospital.name;
   $('hospLine').textContent=ME.hospital.address+' · '+ME.hospital.mobile+' · ID: '+ME.hospital.hospital_id;
   addTime();autoFu();await loadPatients();
@@ -1288,10 +1260,10 @@ async function enterApp(){
 }
 const PAGES=['dashboard','patients','addpatient','messages','calls','alerts','staff','activity','settings'];
 function showPage(p){
-  closeDrawer();
   if(p==='patient')p='patients';
   PAGES.forEach(x=>$('page-'+x).classList.toggle('hidden',x!==p));
   document.querySelectorAll('[data-nav]').forEach(b=>b.classList.toggle('on',b.dataset.nav===p||(p==='addpatient'&&b.dataset.nav==='patients')||(p==='patient'&&b.dataset.nav==='patients')));
+  let bn=$('bottomNav'),bb=bn?bn.querySelector('button.on'):null;if(bb){bn.scrollTo({left:bb.offsetLeft-bn.clientWidth/2+bb.offsetWidth/2,behavior:'smooth'})}
   window.scrollTo({top:0,behavior:'smooth'});
   if(p==='dashboard')loadDash(); if(p==='patients')loadPatients(); if(p==='messages'){fillPatientSelects();loadMsgs();previewMsg();}
   if(p==='calls'){fillPatientSelects();loadCalls();} if(p==='alerts')loadAlerts(); if(p==='staff')loadStaff();
