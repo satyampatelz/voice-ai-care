@@ -1881,11 +1881,13 @@ if(window.speechSynthesis){speechSynthesis.getVoices();speechSynthesis.onvoicesc
   gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,1,-1,-1,1,-1,1,1,-1,1,1]),gl.STATIC_DRAW);
   let loc=gl.getAttribLocation(pr,'a_position');gl.enableVertexAttribArray(loc);gl.vertexAttribPointer(loc,2,gl.FLOAT,false,0,0);
   let uT=gl.getUniformLocation(pr,'u_time'),uR=gl.getUniformLocation(pr,'u_resolution');
-  function size(){let d=2;let w=Math.min(cv.clientWidth*d,3000)|0,hh=Math.min(cv.clientHeight*d,2400)|0;if(cv.width!==w||cv.height!==hh){cv.width=w;cv.height=hh;gl.viewport(0,0,w,hh);gl.uniform2f(uR,w,hh)}}
-  let start=performance.now(),last=start,elapsed=0;
+  function size(){let d=0.5;let w=Math.min(cv.clientWidth*d,1600)|0,hh=Math.min(cv.clientHeight*d,1200)|0;if(cv.width!==w||cv.height!==hh){cv.width=w;cv.height=hh;gl.viewport(0,0,w,hh);gl.uniform2f(uR,w,hh)}}
+  let start=performance.now(),last=start,elapsed=0,lastDraw=0;
   (function loop(now){
     requestAnimationFrame(loop);
     if(document.hidden||!cv.clientWidth){last=now;return}
+    if(now-lastDraw<33)return;
+    lastDraw=now;
     let delta=Math.min((now-last)/1000,0.1);last=now;elapsed+=delta;
     size();
     gl.uniform1f(uT,elapsed*1.8);
