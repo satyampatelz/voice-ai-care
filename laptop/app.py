@@ -929,6 +929,35 @@ details summary{color:#C084FC}
 ::-webkit-scrollbar-thumb{background:#2A2A31;border-radius:8px;border:2px solid #0A0A0D}
 ::-webkit-scrollbar-thumb:hover{background:#4B2A6B}
 .hero-card h3{background:linear-gradient(92deg,#F5F3FF 0%,#D8B4FE 35%,#5EEAD4 70%,#F5F3FF 100%);background-size:200% 100%;-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;color:transparent;animation:heroReveal 1s .1s cubic-bezier(.22,.61,.36,1) both,nameFlow 8s ease-in-out 1.2s infinite}
+/* ===== Premium dashboard: 3D hospital name + animated dot stat cards ===== */
+@keyframes dotDrift{0%{background-position:0 0,0 0}100%{background-position:52px 26px,-44px 44px}}
+@keyframes dotHue{0%{filter:hue-rotate(0deg)}50%{filter:hue-rotate(38deg)}100%{filter:hue-rotate(0deg)}}
+@keyframes washPulse{0%,100%{opacity:.5}50%{opacity:1}}
+.stat{--dotA:rgba(192,132,252,.55);--dotB:rgba(94,234,212,.4);--wash:rgba(168,85,247,.16)}
+.s-teal{--dotA:rgba(45,212,191,.6);--dotB:rgba(94,234,212,.35);--wash:rgba(45,212,191,.14)}
+.s-blue{--dotA:rgba(147,197,253,.55);--dotB:rgba(96,165,250,.35);--wash:rgba(96,165,250,.13)}
+.s-cyan{--dotA:rgba(103,232,249,.55);--dotB:rgba(45,212,191,.35);--wash:rgba(103,232,249,.12)}
+.s-orange{--dotA:rgba(251,191,36,.5);--dotB:rgba(251,146,60,.32);--wash:rgba(251,191,36,.11)}
+.s-violet{--dotA:rgba(192,132,252,.6);--dotB:rgba(168,85,247,.38);--wash:rgba(168,85,247,.16)}
+.s-pink{--dotA:rgba(251,113,133,.55);--dotB:rgba(244,114,182,.32);--wash:rgba(251,113,133,.12)}
+.stat::before{content:"";position:absolute;inset:0;z-index:0;background:radial-gradient(120% 90% at 88% 0%,var(--wash),transparent 55%);pointer-events:none;animation:washPulse 9s ease-in-out infinite}
+.stat::after{background:radial-gradient(var(--dotA) 1.15px,transparent 1.7px),radial-gradient(var(--dotB) 1px,transparent 1.55px);background-size:13px 13px,22px 22px;opacity:.34;mask-image:radial-gradient(130% 120% at 92% 0%,#000 0%,rgba(0,0,0,.55) 42%,transparent 78%);-webkit-mask-image:radial-gradient(130% 120% at 92% 0%,#000 0%,rgba(0,0,0,.55) 42%,transparent 78%);transition:opacity .45s;animation:dotDrift 26s linear infinite,dotHue 16s ease-in-out infinite}
+.stat:hover::after{opacity:.58}
+.grid>.stat:nth-child(2)::after{animation-delay:-6s,-4s}.grid>.stat:nth-child(3)::after{animation-delay:-12s,-8s}.grid>.stat:nth-child(4)::after{animation-delay:-3s,-11s}.grid>.stat:nth-child(5)::after{animation-delay:-17s,-6s}.grid>.stat:nth-child(6)::after{animation-delay:-9s,-14s}
+.grid>.stat:nth-child(2)::before{animation-delay:-2s}.grid>.stat:nth-child(3)::before{animation-delay:-4s}.grid>.stat:nth-child(4)::before{animation-delay:-6s}.grid>.stat:nth-child(5)::before{animation-delay:-3s}.grid>.stat:nth-child(6)::before{animation-delay:-7s}
+.stat-num{z-index:1}
+.hero-card{box-shadow:inset 0 1px 0 rgba(255,255,255,.10),inset 0 -40px 80px rgba(0,0,0,.28),0 24px 60px rgba(0,0,0,.45),0 0 44px rgba(124,58,237,.14);border-color:rgba(168,85,247,.28)}
+.hero-card.silk{background:
+ radial-gradient(120% 95% at 10% 0%,rgba(196,141,255,.72) 0%,rgba(124,58,237,.4) 34%,transparent 64%),
+ radial-gradient(115% 105% at 90% 18%,rgba(45,212,191,.48) 0%,rgba(13,148,136,.24) 44%,transparent 70%),
+ radial-gradient(95% 95% at 58% 108%,rgba(219,39,119,.3) 0%,transparent 56%),
+ radial-gradient(85% 85% at 72% 92%,rgba(59,130,246,.3) 0%,transparent 62%),
+ linear-gradient(145deg,#221038 0%,#0B0B14 46%,#052A24 100%);
+ background-size:170% 170%,170% 170%,170% 170%,170% 170%,220% 220%;animation:silkFlow 22s ease-in-out infinite}
+.hero-card.silk::before{width:86%;height:78%;left:4%;top:8%;background:radial-gradient(closest-side,rgba(216,180,254,.42),rgba(45,212,191,.2) 55%,transparent 78%);filter:blur(36px);animation:glowDrift 18s ease-in-out infinite}
+body.glfx .hero-card.silk::before,body.glfx .hero-card.silk::after{display:block}
+.hero-card.silk::after{background:radial-gradient(rgba(233,213,255,.6) 1px,transparent 1.5px),radial-gradient(rgba(94,234,212,.45) 1px,transparent 1.5px);background-size:15px 15px,26px 26px;opacity:.16;mask-image:linear-gradient(120deg,#000 0%,rgba(0,0,0,.5) 45%,transparent 80%);-webkit-mask-image:linear-gradient(120deg,#000 0%,rgba(0,0,0,.5) 45%,transparent 80%);animation:dotDrift 34s linear infinite}
+.hero-card h3{font-size:clamp(34px,3.8vw,56px);font-weight:520;letter-spacing:-.02em;background:linear-gradient(92deg,#FFFFFF 0%,#F5F3FF 18%,#D8B4FE 38%,#A78BFA 55%,#5EEAD4 78%,#FFFFFF 100%);background-size:200% 100%;-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;color:transparent;filter:drop-shadow(0 1px 0 rgba(255,255,255,.22)) drop-shadow(0 2px 0 rgba(124,58,237,.45)) drop-shadow(0 4px 2px rgba(0,0,0,.38)) drop-shadow(0 12px 26px rgba(124,58,237,.38));animation:heroReveal 1s .1s cubic-bezier(.22,.61,.36,1) both,nameFlow 8s ease-in-out 1.2s infinite}
 @media (prefers-reduced-motion:reduce){
  *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}
 }
