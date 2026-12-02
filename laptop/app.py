@@ -958,6 +958,33 @@ details summary{color:#C084FC}
 body.glfx .hero-card.silk::before,body.glfx .hero-card.silk::after{display:block}
 .hero-card.silk::after{background:radial-gradient(rgba(233,213,255,.6) 1px,transparent 1.5px),radial-gradient(rgba(94,234,212,.45) 1px,transparent 1.5px);background-size:15px 15px,26px 26px;opacity:.16;mask-image:linear-gradient(120deg,#000 0%,rgba(0,0,0,.5) 45%,transparent 80%);-webkit-mask-image:linear-gradient(120deg,#000 0%,rgba(0,0,0,.5) 45%,transparent 80%);animation:dotDrift 34s linear infinite}
 .hero-card h3{font-size:clamp(34px,3.8vw,56px);font-weight:520;letter-spacing:-.02em;background:linear-gradient(92deg,#FFFFFF 0%,#F5F3FF 18%,#D8B4FE 38%,#A78BFA 55%,#5EEAD4 78%,#FFFFFF 100%);background-size:200% 100%;-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;color:transparent;filter:drop-shadow(0 1px 0 rgba(255,255,255,.22)) drop-shadow(0 2px 0 rgba(124,58,237,.45)) drop-shadow(0 4px 2px rgba(0,0,0,.38)) drop-shadow(0 12px 26px rgba(124,58,237,.38));animation:heroReveal 1s .1s cubic-bezier(.22,.61,.36,1) both,nameFlow 8s ease-in-out 1.2s infinite}
+/* ===== Hospital name hero: monogram + 3D shine name + address chips ===== */
+.hero-namewrap{display:flex;align-items:center;gap:24px;position:relative;z-index:1;margin-top:8px;min-width:0}
+.hero-namewrap::before{content:"";position:absolute;left:-30px;top:50%;width:70%;height:230%;transform:translateY(-50%);background:radial-gradient(closest-side,rgba(196,141,255,.34),rgba(45,212,191,.14) 55%,transparent 78%);filter:blur(30px);pointer-events:none;animation:nameGlow 9s ease-in-out infinite;z-index:-1}
+@keyframes nameGlow{0%,100%{opacity:.55;transform:translateY(-50%) scale(1)}50%{opacity:.95;transform:translateY(-50%) scale(1.14)}}
+.hosp-mono{flex:0 0 auto;width:88px;height:88px;border-radius:24px;display:grid;place-items:center;background:linear-gradient(150deg,rgba(255,255,255,.14),rgba(255,255,255,.03) 55%,rgba(45,212,191,.10));border:1px solid rgba(255,255,255,.28);box-shadow:inset 0 1px 0 rgba(255,255,255,.35),inset 0 -14px 26px rgba(0,0,0,.28),0 0 0 5px rgba(168,85,247,.10),0 14px 34px rgba(0,0,0,.42),0 0 34px rgba(124,58,237,.30);backdrop-filter:blur(10px);animation:monoGlow 6s ease-in-out infinite;position:relative;z-index:1}
+@keyframes monoGlow{0%,100%{transform:translateY(0);box-shadow:inset 0 1px 0 rgba(255,255,255,.35),inset 0 -14px 26px rgba(0,0,0,.28),0 0 0 5px rgba(168,85,247,.10),0 14px 34px rgba(0,0,0,.42),0 0 30px rgba(124,58,237,.28)}50%{transform:translateY(-3px);box-shadow:inset 0 1px 0 rgba(255,255,255,.4),inset 0 -14px 26px rgba(0,0,0,.28),0 0 0 6px rgba(94,234,212,.14),0 18px 38px rgba(0,0,0,.42),0 0 46px rgba(45,212,191,.34)}}
+.hosp-mono span{font-family:var(--serif);font-size:34px;font-weight:600;letter-spacing:.04em;line-height:1;background:linear-gradient(140deg,#FFFFFF 0%,#E9D5FF 34%,#C084FC 58%,#5EEAD4 100%);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;color:transparent;filter:drop-shadow(0 2px 6px rgba(0,0,0,.45))}
+.hero-card h3{font-family:var(--serif);font-size:clamp(42px,4.8vw,72px);font-weight:560;letter-spacing:-.012em;line-height:1.08;min-width:0;overflow-wrap:anywhere}
+.hero-card h3::after{content:attr(data-text);position:absolute;inset:0;background:linear-gradient(105deg,transparent 40%,rgba(255,255,255,.9) 50%,transparent 60%);background-size:260% 100%;background-position:130% 0;-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;color:transparent;pointer-events:none;animation:shineSweep 7.5s ease-in-out 2.2s infinite}
+@keyframes shineSweep{0%{background-position:130% 0}45%{background-position:-130% 0}100%{background-position:-130% 0}}
+.hero-rule{height:2px;width:min(440px,72%);margin:20px 0 2px;border-radius:2px;background:linear-gradient(90deg,#A855F7,#5EEAD4 55%,transparent);box-shadow:0 0 14px rgba(168,85,247,.5);position:relative;z-index:1;opacity:.9}
+.hero-chips{display:flex;flex-wrap:wrap;gap:10px;margin-top:18px;position:relative;z-index:1;max-width:100%}
+.hchip{display:inline-flex;align-items:center;gap:8px;padding:9px 16px;border-radius:999px;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.18);box-shadow:inset 0 1px 0 rgba(255,255,255,.14),0 6px 18px rgba(0,0,0,.25);backdrop-filter:blur(9px);color:#F1F1F6;font-size:13.5px;line-height:1.35;max-width:100%}
+.hchip svg{color:#5EEAD4;flex:0 0 auto}
+.hchip>span{overflow-wrap:anywhere;min-width:0}
+.hchip .hid{font-family:ui-monospace,"Cascadia Mono",Consolas,monospace;letter-spacing:.16em;text-transform:uppercase;font-size:12.5px;color:#E9D5FF}
+.hero-tag{margin-top:18px}
+@media(max-width:900px){
+ .hero-namewrap{gap:14px}
+ .hosp-mono{width:60px;height:60px;border-radius:17px}
+ .hosp-mono span{font-size:23px}
+ .hero-card h3{font-size:clamp(30px,9.5vw,42px)}
+ .hero-rule{width:64%;margin-top:14px}
+ .hero-chips{gap:8px;margin-top:14px}
+ .hchip{font-size:12.5px;padding:8px 12px}
+ .hchip .hid{font-size:11.5px}
+}
 @media (prefers-reduced-motion:reduce){
  *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}
 }
@@ -1082,7 +1109,7 @@ body.glfx .hero-card.silk::before,body.glfx .hero-card.silk::after{display:block
  <main class="main">
   <!-- DASHBOARD -->
   <section id="page-dashboard" class="page">
-    <div class="hero-card silk"><span class="eyebrow violet" style="position:relative;z-index:1">Dashboard · Today</span><h3 id="hospName">Hospital</h3><p id="hospLine"></p><p class="small" style="opacity:.9">Today at a glance — messages, calls, follow-ups and alerts.</p></div>
+    <div class="hero-card silk"><span class="eyebrow violet" style="position:relative;z-index:1">Dashboard · Today</span><div class="hero-namewrap"><div class="hosp-mono" aria-hidden="true"><span id="hospMonoTxt">H</span></div><h3 id="hospName">Hospital</h3></div><div class="hero-rule"></div><div class="hero-chips" id="hospChips"></div><p class="small hero-tag" style="opacity:.9">Today at a glance — messages, calls, follow-ups and alerts.</p></div>
     <div class="marquee"><div class="marquee-track">Medicine Reminders &nbsp;·&nbsp; Follow-up Care &nbsp;·&nbsp; Report Alerts &nbsp;·&nbsp; Voice Calls &nbsp;·&nbsp; Red Alerts Only When Needed &nbsp;·&nbsp; Medicine Reminders &nbsp;·&nbsp; Follow-up Care &nbsp;·&nbsp; Report Alerts &nbsp;·&nbsp; Voice Calls &nbsp;·&nbsp; Red Alerts Only When Needed &nbsp;·&nbsp;</div></div>
     <div class="grid g6" style="margin-top:18px">
       <div class="stat s-teal clickable" title="Open Patients" onclick="showPage('patients')"><i class="stat-num">01</i><b id="stPatients">0</b><span>Total Patients</span></div>
@@ -1329,8 +1356,9 @@ async function enterApp(){
   $('authView').classList.add('hidden');$('appView').classList.remove('hidden');
   buildNav();
   $('sideWho').textContent='Logged in: '+ME.who+' ('+ME.role+')';
-  $('hospName').textContent=ME.hospital.name;
-  $('hospLine').textContent=ME.hospital.address+' · '+ME.hospital.mobile+' · ID: '+ME.hospital.hospital_id;
+  let hn=ME.hospital.name;$('hospName').textContent=hn;$('hospName').dataset.text=hn;
+  $('hospMonoTxt').textContent=hn.split(/\s+/).filter(Boolean).slice(0,2).map(w=>w[0].toUpperCase()).join('')||'H';
+  $('hospChips').innerHTML='<span class="hchip">'+icon('M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z M12 13a3 3 0 1 0 0-6 3 3 0 0 0 0 6z',15)+'<span>'+esc(ME.hospital.address)+'</span></span><span class="hchip">'+icon('M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6A19.79 19.79 0 0 1 2.08 4.18 2 2 0 0 1 4.06 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z',15)+'<span>'+esc(ME.hospital.mobile)+'</span></span><span class="hchip">'+icon('M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z M8 9h8 M8 13h8 M8 17h5',15)+'<span class="hid">ID: '+esc(ME.hospital.hospital_id)+'</span></span>';
   addTime();autoFu();
   let qp=new URLSearchParams(location.search).get('patient');
   if(ME.role!=='Doctor'){
