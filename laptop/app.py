@@ -741,8 +741,10 @@ body.glfx .silk::before,body.glfx .silk::after{display:none}
 .createbox .cgrid{display:grid;grid-template-columns:1fr 1fr;gap:2px 18px}
 .hero{text-align:left;padding:0}
 /* ---------- App shell ---------- */
-.shell{position:relative;z-index:2;display:grid;grid-template-columns:264px minmax(0,1fr);min-height:100vh}
-.side{position:sticky;top:0;height:100vh;padding:34px 22px;background:#08080A;border-right:1px solid var(--line);display:flex;flex-direction:column;gap:4px}
+.shell{position:relative;z-index:2;display:grid;grid-template-columns:264px minmax(0,1fr);min-height:100vh;transition:grid-template-columns .35s cubic-bezier(.22,.61,.36,1)}
+.side{position:sticky;top:0;height:100vh;padding:34px 22px;background:radial-gradient(120% 60% at 0% 0%,rgba(138,59,195,.20),transparent 55%),radial-gradient(120% 55% at 100% 100%,rgba(45,212,191,.12),transparent 55%),#08080A;background-size:160% 160%,160% 160%,auto;animation:sideSilk 18s ease-in-out infinite alternate;border-right:1px solid var(--line);display:flex;flex-direction:column;gap:4px;transition:padding .35s cubic-bezier(.22,.61,.36,1)}
+@keyframes sideSilk{from{background-position:0% 0%,100% 100%,0 0}to{background-position:60% 40%,40% 60%,0 0}}
+.side::after{content:"";position:absolute;right:0;top:0;bottom:0;width:1px;background:linear-gradient(180deg,transparent,rgba(168,85,247,.55) 30%,rgba(45,212,191,.45) 70%,transparent);pointer-events:none}
 .side .brand{display:flex;gap:14px;align-items:center;padding:2px 8px 28px;border-bottom:1px solid var(--line);margin-bottom:22px}
 .side .brand .logo-badge{width:44px;height:44px;border-radius:12px}
 .side h2{margin:0;font-size:14px;letter-spacing:.2em;text-transform:uppercase;font-weight:700;background:linear-gradient(92deg,#FFFFFF 0%,#E9D5FF 30%,#C084FC 55%,#5EEAD4 85%,#FFFFFF 100%);background-size:200% 100%;-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;color:transparent;animation:nameRevealSide .9s cubic-bezier(.22,.61,.36,1) both,nameFlow 8s ease-in-out 1s infinite}
@@ -755,6 +757,28 @@ body.glfx .silk::before,body.glfx .silk::after{display:none}
 .side .spacer{flex:1}
 .side .who{font-size:12px;color:var(--muted);padding:16px 10px 8px;border-top:1px solid var(--line);line-height:1.6}
 .main{padding:64px clamp(24px,5vw,72px) 120px;max-width:1500px;width:100%;min-width:0;margin:0 auto}
+/* ---------- Sidebar collapse (desktop < > toggle) ---------- */
+.sidetoggle{position:absolute;right:-15px;top:50%;transform:translateY(-50%);z-index:60;width:30px;height:30px;border-radius:50%;border:1px solid rgba(192,132,252,.55);background:rgba(13,13,18,.92);backdrop-filter:blur(10px);color:#E9D5FF;display:grid;place-items:center;cursor:pointer;box-shadow:0 0 0 1px rgba(45,212,191,.18),0 6px 22px rgba(138,59,195,.45),inset 0 1px 0 rgba(255,255,255,.14);transition:transform .35s cubic-bezier(.22,.61,.36,1),box-shadow .35s,border-color .35s;padding:0}
+.sidetoggle:hover{transform:translateY(-50%) scale(1.12);border-color:rgba(94,234,212,.8);box-shadow:0 0 0 1px rgba(45,212,191,.35),0 8px 28px rgba(138,59,195,.6),0 0 18px rgba(45,212,191,.35),inset 0 1px 0 rgba(255,255,255,.18)}
+.sidetoggle svg{transition:transform .35s cubic-bezier(.22,.61,.36,1)}
+body.side-mini .sidetoggle svg{transform:rotate(180deg)}
+.whoMini{display:none}
+body.side-mini .shell{grid-template-columns:76px minmax(0,1fr)}
+body.side-mini .side{padding:34px 10px;align-items:center}
+body.side-mini .side .brand{justify-content:center;padding:2px 0 22px;width:100%}
+body.side-mini .side .brand>div:last-child{display:none}
+body.side-mini #sideNav{width:100%}
+body.side-mini .navbtn{position:relative;justify-content:center;padding:13px 0;gap:0;font-size:0;letter-spacing:0}
+body.side-mini .navbtn:hover,body.side-mini .navbtn.on{padding-left:0}
+body.side-mini .navbtn:hover svg{transform:none}
+body.side-mini .navbtn.on{background:radial-gradient(closest-side,rgba(168,85,247,.28),rgba(45,212,191,.08) 70%,transparent)}
+body.side-mini .navbtn.on svg{filter:drop-shadow(0 0 7px rgba(192,132,252,.85))}
+body.side-mini .navbadge{position:absolute;top:3px;right:3px;margin:0;min-width:18px;height:18px;font-size:9.5px;padding:0 4px}
+body.side-mini .navbtn::after{content:attr(data-tip);position:absolute;left:calc(100% + 14px);top:50%;transform:translateY(-50%) translateX(-5px);background:rgba(13,13,18,.94);backdrop-filter:blur(12px);border:1px solid rgba(192,132,252,.4);color:#EDE9FE;font-size:10.5px;font-weight:700;letter-spacing:.14em;text-transform:uppercase;padding:8px 13px;border-radius:999px;white-space:nowrap;opacity:0;pointer-events:none;transition:opacity .25s,transform .25s;box-shadow:0 10px 30px rgba(0,0,0,.55),0 0 16px rgba(138,59,195,.3);z-index:70}
+body.side-mini .navbtn:hover::after{opacity:1;transform:translateY(-50%) translateX(0)}
+body.side-mini .side .who,body.side-mini #installHint{display:none}
+body.side-mini .whoMini{display:grid;place-items:center;width:42px;height:42px;border-radius:50%;margin:14px auto 6px;background:linear-gradient(145deg,rgba(138,59,195,.5),rgba(45,212,191,.3));border:1px solid rgba(192,132,252,.5);color:#fff;font-size:13px;font-weight:800;letter-spacing:.06em;box-shadow:0 0 16px rgba(138,59,195,.4),inset 0 1px 0 rgba(255,255,255,.2)}
+@media(max-width:900px){body.side-mini .shell{grid-template-columns:1fr}}
 .page{animation:pageIn .6s cubic-bezier(.22,.61,.36,1) both}
 .hidden{display:none!important}
 @keyframes pageIn{from{opacity:0;transform:translateY(16px)}to{opacity:1;transform:none}}
@@ -1100,9 +1124,11 @@ body.glfx .hero-card.silk::before,body.glfx .hero-card.silk::after{display:block
   <div id="sideNav"></div>
   <div class="spacer"></div>
   <div class="who" id="sideWho"></div>
-  <button class="navbtn hidden" id="installBtn" onclick="installApp()"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v12m0 0 4-4m-4 4-4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>Install App</button>
+  <div class="whoMini" id="sideWhoMini"></div>
+  <button class="navbtn hidden" id="installBtn" data-tip="Install App" onclick="installApp()"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v12m0 0 4-4m-4 4-4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>Install App</button>
   <div class="small muted" id="installHint" style="padding:4px 10px">Install as app: browser menu → Add to Home Screen</div>
-  <button class="navbtn" onclick="logout()"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></svg>Logout</button>
+  <button class="navbtn" data-tip="Logout" onclick="logout()"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></svg>Logout</button>
+  <button class="sidetoggle" id="sideToggle" onclick="toggleSide()" aria-label="Collapse menu" title="Collapse / expand menu"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg></button>
  </aside>
 
 
@@ -1347,15 +1373,19 @@ function buildNav(){
   let staffMode=ME.role!=='Doctor';
   // Staff nav = ONLY "Search Patient" (+ Logout below). Doctor nav unchanged.
   let items=staffMode?[['patients','Search Patient',NAV[1][2]]]:NAV.filter(n=>!(n[0]==='staff'&&ME.role!=='Doctor'));
-  $('sideNav').innerHTML=items.map(n=>'<button class="navbtn" data-nav="'+n[0]+'" onclick="showPage(\''+n[0]+'\')">'+icon(n[2])+esc(n[1])+(n[0]==='alerts'?'<span class="navbadge hidden" id="alertBadge">0</span>':'')+'</button>').join('');
+  $('sideNav').innerHTML=items.map(n=>'<button class="navbtn" data-nav="'+n[0]+'" data-tip="'+esc(n[1])+'" onclick="showPage(\''+n[0]+'\')">'+icon(n[2])+esc(n[1])+(n[0]==='alerts'?'<span class="navbadge hidden" id="alertBadge">0</span>':'')+'</button>').join('');
   $('bottomNav').innerHTML=items.map(n=>'<button data-nav="'+n[0]+'" onclick="showPage(\''+n[0]+'\')">'+icon(n[2],22)+'<span class="bnlabel">'+esc(n[1])+'</span>'+(n[0]==='alerts'?'<span class="bnbadge hidden" id="alertBadgeB">0</span>':'')+'</button>').join('')+(staffMode?'<button onclick="logout()">'+icon('M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9',22)+'<span class="bnlabel">Logout</span></button>':'');
 }
 function updateAlertBadge(n){['alertBadge','alertBadgeB'].forEach(id=>{let b=$(id);if(!b)return;b.textContent=n;b.classList.toggle('hidden',!n)})}
+function updateSideToggle(){let b=$('sideToggle');if(b)b.setAttribute('aria-label',document.body.classList.contains('side-mini')?'Expand menu':'Collapse menu')}
+function toggleSide(){document.body.classList.toggle('side-mini');try{localStorage.setItem('vacSideMini',document.body.classList.contains('side-mini')?'1':'0')}catch(e){}updateSideToggle()}
 async function enterApp(){
   ME=await api('/api/me');
+  try{if(localStorage.getItem('vacSideMini')==='1')document.body.classList.add('side-mini')}catch(e){}
   $('authView').classList.add('hidden');$('appView').classList.remove('hidden');
-  buildNav();
+  buildNav();updateSideToggle();
   $('sideWho').textContent='Logged in: '+ME.who+' ('+ME.role+')';
+  let wm=$('sideWhoMini');if(wm){wm.textContent=(ME.who||'?').split(/\s+/).map(w=>(w.match(/[A-Za-z]/)||[''])[0].toUpperCase()).filter(Boolean).slice(0,2).join('')||'?';wm.title='Logged in: '+ME.who+' ('+ME.role+')'}
   let hn=ME.hospital.name;$('hospName').textContent=hn;$('hospName').dataset.text=hn;
   $('hospMonoTxt').textContent=hn.split(/\s+/).filter(Boolean).slice(0,2).map(w=>w[0].toUpperCase()).join('')||'H';
   $('hospChips').innerHTML='<span class="hchip">'+icon('M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z M12 13a3 3 0 1 0 0-6 3 3 0 0 0 0 6z',15)+'<span>'+esc(ME.hospital.address)+'</span></span><span class="hchip">'+icon('M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6A19.79 19.79 0 0 1 2.08 4.18 2 2 0 0 1 4.06 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z',15)+'<span>'+esc(ME.hospital.mobile)+'</span></span><span class="hchip">'+icon('M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z M8 9h8 M8 13h8 M8 17h5',15)+'<span class="hid">ID: '+esc(ME.hospital.hospital_id)+'</span></span>';
