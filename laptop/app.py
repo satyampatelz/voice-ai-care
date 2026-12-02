@@ -263,6 +263,7 @@ class Handler(BaseHTTPRequestHandler):
             if not sess: return self.send_json({"error":"Not logged in"},401)
             hid = sess["hospital_pk"]
             if path == "/api/dashboard":
+                if sess["role"]!="Doctor": return self.send_json({"error":"Doctor only"},403)
                 today = date.today().isoformat()
                 msgs_today = conn.execute("SELECT COUNT(*) c FROM messages WHERE hospital_pk=? AND substr(scheduled_at,1,10)=?", (hid,today)).fetchone()["c"]
                 fu_today = conn.execute("SELECT COUNT(*) c FROM patients WHERE hospital_pk=? AND substr(followup_at,1,10)=?", (hid,today)).fetchone()["c"]
@@ -282,11 +283,17 @@ class Handler(BaseHTTPRequestHandler):
                     "patients_total":conn.execute("SELECT COUNT(*) c FROM patients WHERE hospital_pk=?", (hid,)).fetchone()["c"]})
             if path == "/api/patients":
                 q = (parse_qs(parsed.query).get("search",[""])[0] or "").strip()
+                # Staff see patients ONLY through search — no full list without a query.
+                if sess["role"]!="Doctor" and not q:
+                    return self.send_json({"patients":[]})
+                words = q.lower().split()
                 rows = conn.execute("SELECT * FROM patients WHERE hospital_pk=? ORDER BY id DESC",(hid,)).fetchall()
                 out=[]
                 for r in rows:
                     d=patient_dict(r)
-                    if q and q.lower() not in (d["patient_id"]+" "+d["name"]+" "+(d["mobile"] or "")+" "+(d["disease"] or "")).lower(): continue
+                    if words:
+                        hay=(d["patient_id"]+" "+d["name"]+" "+(d["mobile"] or "")+" "+(d["disease"] or "")).lower()
+                        if not all(w in hay for w in words): continue
                     out.append(d)
                 return self.send_json({"patients":out})
             m = re.match(r"/api/patients/(\d+)$", path)
@@ -382,6 +389,7 @@ class Handler(BaseHTTPRequestHandler):
             if not sess: return self.send_json({"error":"Not logged in"},401)
             hid = sess["hospital_pk"]; who = sess["who"]
             if path == "/api/patients":
+                if sess["role"]!="Doctor": return self.send_json({"error":"Doctor only"},403)
                 name=(body.get("name") or "").strip()
                 if not name: return self.send_json({"error":"Patient name is required."},400)
                 if not body.get("consent"): return self.send_json({"error":"Please tick: Patient agreed to receive AI messages."},400)
@@ -1028,7 +1036,7 @@ details summary{color:#C084FC}
   <!-- PATIENTS (split view: list left, details right — details show on click) -->
   <section id="page-patients" class="page hidden">
     <div class="pagehead"><div><span class="eyebrow">Patients</span><h2>Patients</h2><p>Patient list on the left. Click any patient — full details open on the right.</p></div>
-    <div><button class="btn green" onclick="showPage('addpatient')">+ Add New Patient</button></div></div>
+    <div id="addPatBtnWrap"><button class="btn green" onclick="showPage('addpatient')">+ Add New Patient</button></div></div>
     <div class="split">
       <div class="glass plist-panel" id="patientListPanel">
         <label>Search (Patient ID / Name / Mobile / Disease)</label>
@@ -1212,6 +1220,7 @@ function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','
 function err(id,msg){let e=$(id);e.textContent=msg;e.style.display=msg?'block':'none'}
 function okbox(id,msg){let e=$(id);e.textContent=msg;e.style.display=msg?'block':'none'}
 function icon(d,size){return '<svg width="'+(size||19)+'" height="'+(size||19)+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="'+d+'"/></svg>'}
+function statusChip(s){s=String(s||'');let c=s.indexOf('Sent')===0?'green':(s==='Stopped'?'red':(s==='Scheduled'?'amber':'grey'));return '<span class="badge '+c+'">'+esc(s)+'</span>'}
 function initials(n){return (n||'?').trim().split(/\s+/).slice(0,2).map(x=>x[0].toUpperCase()).join('')}
 async function api(path,method='GET',body){
   let opt={method,headers:{'Content-Type':'application/json'}};
@@ -1241,9 +1250,11 @@ async function forgotReq(){try{let d=await api('/api/forgot/request','POST',{ide
 async function forgotReset(){let pwErr=doctorPasswordError($('f_pw').value);if(pwErr){err('authErr',pwErr);return}try{await api('/api/forgot/reset','POST',{identifier:$('f_id').value,otp:$('f_otp').value,new_password:$('f_pw').value});okbox('authOk','Password changed. Login now.');showAuth('doctor')}catch(e){err('authErr',e.message)}}
 async function logout(){try{await api('/api/logout','POST',{})}catch(e){} location.reload()}
 function buildNav(){
-  let items=NAV.filter(n=>!(n[0]==='staff'&&ME.role!=='Doctor'));
+  let staffMode=ME.role!=='Doctor';
+  // Staff nav = ONLY "Search Patient" (+ Logout below). Doctor nav unchanged.
+  let items=staffMode?[['patients','Search Patient',NAV[1][2]]]:NAV.filter(n=>!(n[0]==='staff'&&ME.role!=='Doctor'));
   $('sideNav').innerHTML=items.map(n=>'<button class="navbtn" data-nav="'+n[0]+'" onclick="showPage(\''+n[0]+'\')">'+icon(n[2])+esc(n[1])+(n[0]==='alerts'?'<span class="navbadge hidden" id="alertBadge">0</span>':'')+'</button>').join('');
-  $('bottomNav').innerHTML=items.map(n=>'<button data-nav="'+n[0]+'" onclick="showPage(\''+n[0]+'\')">'+icon(n[2],22)+'<span class="bnlabel">'+esc(n[1])+'</span>'+(n[0]==='alerts'?'<span class="bnbadge hidden" id="alertBadgeB">0</span>':'')+'</button>').join('');
+  $('bottomNav').innerHTML=items.map(n=>'<button data-nav="'+n[0]+'" onclick="showPage(\''+n[0]+'\')">'+icon(n[2],22)+'<span class="bnlabel">'+esc(n[1])+'</span>'+(n[0]==='alerts'?'<span class="bnbadge hidden" id="alertBadgeB">0</span>':'')+'</button>').join('')+(staffMode?'<button onclick="logout()">'+icon('M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9',22)+'<span class="bnlabel">Logout</span></button>':'');
 }
 function updateAlertBadge(n){['alertBadge','alertBadgeB'].forEach(id=>{let b=$(id);if(!b)return;b.textContent=n;b.classList.toggle('hidden',!n)})}
 async function enterApp(){
@@ -1253,14 +1264,26 @@ async function enterApp(){
   $('sideWho').textContent='Logged in: '+ME.who+' ('+ME.role+')';
   $('hospName').textContent=ME.hospital.name;
   $('hospLine').textContent=ME.hospital.address+' · '+ME.hospital.mobile+' · ID: '+ME.hospital.hospital_id;
-  addTime();autoFu();await loadPatients();
+  addTime();autoFu();
   let qp=new URLSearchParams(location.search).get('patient');
+  if(ME.role!=='Doctor'){
+    // Staff: search-only view — no dashboard, no patient list.
+    let ab=$('addPatBtnWrap');if(ab)ab.classList.add('hidden');
+    let ph2=document.querySelector('#page-patients .pagehead h2');if(ph2)ph2.textContent='Search Patient';
+    let pp2=document.querySelector('#page-patients .pagehead p');if(pp2)pp2.textContent='Search by Patient ID, name or mobile. Click a patient to view, update or upload a report.';
+    let ph=$('patPlaceholder');if(ph){let h=ph.querySelector('h3');if(h)h.textContent='Search a patient to see details';let pp=ph.querySelector('p');if(pp)pp.textContent='Type a Patient ID, name or mobile number in the search box — matching patients will appear. Click one to view, update or upload a report.'}
+    await loadPatients();
+    // Staff always land on clean search — never auto-open a patient from the URL.
+    showPage('patients');return;
+  }
+  await loadPatients();
   if(qp){let found=PATIENTS.find(x=>String(x.id)===qp||x.patient_id===qp);if(found){showPage('patients');selectPatient(found.id);return}}
   showPage('dashboard');
 }
 const PAGES=['dashboard','patients','addpatient','messages','calls','alerts','staff','activity','settings'];
 function showPage(p){
   if(p==='patient')p='patients';
+  if(ME&&ME.role!=='Doctor'&&p!=='patients')p='patients';
   PAGES.forEach(x=>$('page-'+x).classList.toggle('hidden',x!==p));
   document.querySelectorAll('[data-nav]').forEach(b=>b.classList.toggle('on',b.dataset.nav===p||(p==='addpatient'&&b.dataset.nav==='patients')||(p==='patient'&&b.dataset.nav==='patients')));
   let bn=$('bottomNav'),bb=bn?bn.querySelector('button.on'):null;if(bb){bn.scrollTo({left:bb.offsetLeft-bn.clientWidth/2+bb.offsetWidth/2,behavior:'smooth'})}
@@ -1271,6 +1294,7 @@ function showPage(p){
 }
 function countUp(el,val){let start=0;let t=setInterval(()=>{start+=Math.max(1,Math.ceil(val/18));if(start>=val){start=val;clearInterval(t)}el.textContent=start},28);if(val===0)el.textContent=0}
 async function loadDash(){
+  if(ME&&ME.role!=='Doctor')return;
   let d=await api('/api/dashboard');
   countUp($('stPatients'),d.patients_total);countUp($('stMsg'),d.messages_today);countUp($('stReplies'),d.replies_today);
   countUp($('stFu'),d.followups_today);countUp($('stCalls'),d.calls_today);countUp($('stAlert'),d.active_alerts);
@@ -1307,16 +1331,23 @@ async function selectPatient(id){
   if(window.innerWidth<=900){$('patientDetailPanel').scrollIntoView({behavior:'smooth',block:'start'})}
 }
 async function loadPatients(){
-  let d=await api('/api/patients');
+  let q=(($('searchBox')||{}).value||'').trim();
+  // Staff fetch patients ONLY via server search; doctor keeps the full list.
+  let url='/api/patients'+((ME&&ME.role!=='Doctor')?'?search='+encodeURIComponent(q):'');
+  let d=await api(url);
   PATIENTS=d.patients||[];
   fillPatientSelects();
   renderPatients();
 }
 function renderPatients(){
   let box=$('patientSplitList');if(!box)return;
-  if(!PATIENTS.length){box.innerHTML='<div class="empty"><b>No patients yet</b>Add your first patient to start reminders, messages and calls.<br><button class="btn small green" style="margin-top:12px" onclick="showPage(\'addpatient\')">+ Add New Patient</button></div>';return}
   let q=(($('searchBox')||{}).value||'').trim().toLowerCase();
-  let list=q?PATIENTS.filter(p=>((p.patient_id||'')+' '+(p.name||'')+' '+(p.mobile||'')+' '+(p.disease||'')).toLowerCase().indexOf(q)>=0):PATIENTS;
+  let staffMode=ME&&ME.role!=='Doctor';
+  if(staffMode&&!q){box.innerHTML='<div class="empty"><b>Search Patient</b>Type a Patient ID, name or mobile number above — matching patients will appear here.<br><span class="muted">Example: typing "satyam" finds "Satyam Patel".</span></div>';return}
+  if(!PATIENTS.length){box.innerHTML=staffMode?'<div class="empty"><b>No patient matches your search</b>Try a Patient ID, name or mobile number.</div>':'<div class="empty"><b>No patients yet</b>Add your first patient to start reminders, messages and calls.<br><button class="btn small green" style="margin-top:12px" onclick="showPage(\'addpatient\')">+ Add New Patient</button></div>';return}
+  // Partial search: every typed word must appear somewhere in ID + name + mobile + disease.
+  let words=q.split(/\s+/).filter(Boolean);
+  let list=words.length?PATIENTS.filter(p=>{let h=((p.patient_id||'')+' '+(p.name||'')+' '+(p.mobile||'')+' '+(p.disease||'')).toLowerCase();return words.every(w=>h.indexOf(w)>=0)}):PATIENTS;
   if(!list.length){box.innerHTML='<div class="empty"><b>No patient matches your search</b>Try a Patient ID, name or disease.</div>';return}
   box.innerHTML=list.map(p=>'<button class="prow'+(SELECTED_ID===p.id?' on':'')+'" data-pid="'+p.id+'" onclick="selectPatient('+p.id+')"><div class="avatar">'+initials(p.name)+'</div><div style="flex:1;min-width:0"><div class="pname">'+esc(p.name)+'</div><div class="psub"><span class="pid-label">'+esc(p.patient_id)+'</span><span class="badge grey">'+esc(p.disease||'—')+'</span><span>Age '+p.age+'</span></div></div><span class="dot '+(p.messages_off?'off':'on')+'" title="'+(p.messages_off?'Messages OFF':'Messages ON')+'"></span></button>').join('');
 }
@@ -1340,7 +1371,7 @@ function renderPatient(){
   let activeAlerts=CURPAT.alerts.filter(a=>!a.resolved).length;
   $('patHeader').innerHTML='<div class="rowflex"><div class="avatar" style="width:72px;height:72px;font-size:26px">'+initials(p.name)+'</div><div style="flex:1;min-width:220px"><span class="eyebrow">Patient</span><h2 class="serif" style="margin:0 0 8px;font-size:34px;line-height:1.15">'+esc(p.name)+'</h2><span class="pid-label">'+esc(p.patient_id)+'</span> <span class="badge grey">'+esc(p.disease||'—')+'</span> <span class="badge">'+esc(p.language)+'</span> <span class="badge '+(p.consent?'green':'amber')+'">'+(p.consent?'Consent: Yes':'Consent: Not recorded')+'</span>'+(p.messages_off?' <span class="badge red">Messages OFF</span>':'')+'<div class="muted small" style="margin-top:8px">Age '+p.age+' · '+esc(p.gender)+' · Mobile '+esc(p.mobile)+'<br>Follow-up: '+esc((p.followup_at||'—').replace('T',' '))+'</div></div></div>'
   +'<div class="qstats"><div class="qstat"><b style="color:var(--teal)">'+((p.medicine_times||[]).length)+'</b><span>Medicine Times / Day</span></div><div class="qstat"><b style="color:#93C5FD">'+sentCount+'</b><span>Messages Sent</span></div><div class="qstat"><b style="color:#C084FC">'+CURPAT.calls.length+'</b><span>Calls Done</span></div><div class="qstat"><b style="color:var(--red)">'+activeAlerts+'</b><span>Active Alerts</span></div></div>'
-  +'<div style="margin-top:18px"><button class="btn violet" onclick="startCallFor('+p.id+')">Call Patient</button><button class="btn" onclick="goSendMessage('+p.id+')">Send Message</button><button class="btn alt" onclick="CURTAB=\'edit\';renderPatient()">Edit</button><button class="btn red" onclick="stopAll('+p.id+')">Stop All Messages</button></div>';
+  +'<div style="margin-top:18px"><button class="btn violet" onclick="startCallFor('+p.id+')">Call Patient</button>'+((ME&&ME.role!=='Doctor')?'':'<button class="btn" onclick="goSendMessage('+p.id+')">Send Message</button>')+'<button class="btn alt" onclick="CURTAB=\'edit\';renderPatient()">Edit</button><button class="btn red" onclick="stopAll('+p.id+')">Stop All Messages</button></div>';
   let tabs=[['overview','Overview'],['medicine','Medicine'],['messages','Messages'],['calls','Calls'],['reports','Test Results'],['edit','Edit']];
   $('patTabs').innerHTML=tabs.map(t=>'<div class="ptab '+(CURTAB===t[0]?'on':'')+'" onclick="CURTAB=\''+t[0]+'\';renderPatient()">'+t[1]+'</div>').join('');
   let b=$('patTabBody');
