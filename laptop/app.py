@@ -221,6 +221,7 @@ class Handler(BaseHTTPRequestHandler):
         if path in ("/","/index.html"):
             data = HTML.encode()
             self.send_response(200); self.send_header("Content-Type","text/html; charset=utf-8")
+            self.send_header("Cache-Control","no-store")
             self.send_header("Content-Length",str(len(data))); self.end_headers(); self.wfile.write(data); return
         if path == "/manifest.json":
             data = MANIFEST.encode()
@@ -229,6 +230,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/sw.js":
             data = SERVICE_WORKER.encode()
             self.send_response(200); self.send_header("Content-Type","application/javascript")
+            self.send_header("Cache-Control","no-store")
             self.send_header("Content-Length",str(len(data))); self.end_headers(); self.wfile.write(data); return
         if path in ("/icon-192.png","/icon-512.png"):
             fpath = os.path.join(os.path.dirname(os.path.abspath(__file__)), path[1:])
@@ -590,13 +592,19 @@ MANIFEST = json.dumps({
 })
 
 SERVICE_WORKER = """
-const CACHE = 'voice-ai-care-v1';
+const CACHE = 'voice-ai-care-v2';
 const SHELL = ['/', '/manifest.json', '/icon-192.png', '/icon-512.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL))); self.skipWaiting(); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k))))); self.clients.claim(); });
 self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.pathname.startsWith('/api/') || url.pathname.startsWith('/voice/')) return;
+  if (e.request.mode === 'navigate' || url.pathname === '/') {
+    e.respondWith(fetch(e.request).then(res => {
+      const copy = res.clone(); caches.open(CACHE).then(c => c.put(e.request, copy)); return res;
+    }).catch(() => caches.match(e.request).then(hit => hit || caches.match('/'))));
+    return;
+  }
   e.respondWith(caches.match(e.request).then(hit => hit || fetch(e.request).then(res => {
     const copy = res.clone(); caches.open(CACHE).then(c => c.put(e.request, copy)); return res;
   }).catch(() => caches.match('/'))));
