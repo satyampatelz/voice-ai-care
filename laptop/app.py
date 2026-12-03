@@ -944,7 +944,15 @@ details summary{color:#C084FC}
  .g6 .stat{min-height:120px;padding:20px 16px}
  .g6 .stat b{font-size:32px}
  .hero-card p{font-size:13px;overflow-wrap:anywhere}
- .stat::after{animation:dotDrift 26s linear infinite}
+ .stat::after{animation:none}
+ .stat::before{animation:none}
+ .hero-card.silk::after{animation:none}
+ .silk{animation:none}
+ .silk::before{animation:none}
+ .hero-card h3{animation:heroReveal 1s .1s cubic-bezier(.22,.61,.36,1) both}
+ .hero-card h3::after{animation:none}
+ .authhero h1{animation:heroReveal 1.05s cubic-bezier(.22,.61,.36,1) both}
+ .brandline b{animation:nameReveal .9s cubic-bezier(.22,.61,.36,1) both}
  .bottomnav{backdrop-filter:blur(8px)}
 }
 .qstat{transition:border-color .35s,transform .35s}
