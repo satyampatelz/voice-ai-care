@@ -882,6 +882,7 @@ tr:hover td{background:rgba(138,59,195,.05)}
 .eq i{width:6px;border-radius:4px;background:linear-gradient(180deg,var(--teal),var(--violet2));animation:eq .95s ease-in-out infinite}
 @keyframes eq{0%,100%{height:9px}50%{height:32px}}
 .bottomnav{display:none}
+body:not(.inapp) .bottomnav{display:none!important}
 /* ---------- Mobile bottom menu: scrollable, active = colour + label, alerts badge ---------- */
 .bnbadge{position:absolute;top:4px;right:5px;background:linear-gradient(92deg,#B91C1C,#E11D48);color:#fff;font-size:9.5px;font-weight:800;min-width:18px;height:18px;border-radius:999px;display:inline-grid;place-items:center;padding:0 5px;letter-spacing:0}
 .bottomnav button .bnlabel{display:none}
@@ -943,6 +944,8 @@ details summary{color:#C084FC}
  .g6 .stat{min-height:120px;padding:20px 16px}
  .g6 .stat b{font-size:32px}
  .hero-card p{font-size:13px;overflow-wrap:anywhere}
+ .stat::after{animation:dotDrift 26s linear infinite}
+ .bottomnav{backdrop-filter:blur(8px)}
 }
 .qstat{transition:border-color .35s,transform .35s}
 .qstat:hover{border-color:rgba(168,85,247,.4);transform:translateY(-3px)}
@@ -1374,7 +1377,7 @@ function buildNav(){
   // Staff nav = ONLY "Search Patient" (+ Logout below). Doctor nav unchanged.
   let items=staffMode?[['patients','Search Patient',NAV[1][2]]]:NAV.filter(n=>!(n[0]==='staff'&&ME.role!=='Doctor'));
   $('sideNav').innerHTML=items.map(n=>'<button class="navbtn" data-nav="'+n[0]+'" data-tip="'+esc(n[1])+'" onclick="showPage(\''+n[0]+'\')">'+icon(n[2])+esc(n[1])+(n[0]==='alerts'?'<span class="navbadge hidden" id="alertBadge">0</span>':'')+'</button>').join('');
-  $('bottomNav').innerHTML=items.map(n=>'<button data-nav="'+n[0]+'" onclick="showPage(\''+n[0]+'\')">'+icon(n[2],22)+'<span class="bnlabel">'+esc(n[1])+'</span>'+(n[0]==='alerts'?'<span class="bnbadge hidden" id="alertBadgeB">0</span>':'')+'</button>').join('')+(staffMode?'<button onclick="logout()">'+icon('M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9',22)+'<span class="bnlabel">Logout</span></button>':'');
+  $('bottomNav').innerHTML=items.map(n=>'<button data-nav="'+n[0]+'" onclick="showPage(\''+n[0]+'\')">'+icon(n[2],22)+'<span class="bnlabel">'+esc(n[1])+'</span>'+(n[0]==='alerts'?'<span class="bnbadge hidden" id="alertBadgeB">0</span>':'')+'</button>').join('')+'<button onclick="logout()">'+icon('M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9',22)+'<span class="bnlabel">Logout</span></button>';
 }
 function updateAlertBadge(n){['alertBadge','alertBadgeB'].forEach(id=>{let b=$(id);if(!b)return;b.textContent=n;b.classList.toggle('hidden',!n)})}
 function updateSideToggle(){let b=$('sideToggle');if(b)b.setAttribute('aria-label',document.body.classList.contains('side-mini')?'Expand menu':'Collapse menu')}
@@ -1382,7 +1385,7 @@ function toggleSide(){document.body.classList.toggle('side-mini');try{localStora
 async function enterApp(){
   ME=await api('/api/me');
   try{if(localStorage.getItem('vacSideMini')==='1')document.body.classList.add('side-mini')}catch(e){}
-  $('authView').classList.add('hidden');$('appView').classList.remove('hidden');
+  $('authView').classList.add('hidden');$('appView').classList.remove('hidden');document.body.classList.add('inapp');
   buildNav();updateSideToggle();
   $('sideWho').textContent='Logged in: '+ME.who+' ('+ME.role+')';
   let wm=$('sideWhoMini');if(wm){wm.textContent=(ME.who||'?').split(/\s+/).map(w=>(w.match(/[A-Za-z]/)||[''])[0].toUpperCase()).filter(Boolean).slice(0,2).join('')||'?';wm.title='Logged in: '+ME.who+' ('+ME.role+')'}
@@ -1744,8 +1747,9 @@ if(window.speechSynthesis){speechSynthesis.getVoices();speechSynthesis.onvoicesc
 /* ===== Left panel: asal Comn Studio wala gradient (simplex noise, unhi ki technique) ===== */
 (function(){
   let cv=document.getElementById('authFlow');if(!cv)return;
+  if(window.matchMedia('(max-width:900px)').matches||(navigator.deviceMemory&&navigator.deviceMemory<=2))return;
   let gl;
-  try{gl=cv.getContext('webgl',{alpha:false,antialias:false,depth:false})}catch(e){return}
+  try{gl=cv.getContext('webgl',{alpha:false,antialias:false,depth:false,powerPreference:'low-power'})}catch(e){return}
   if(!gl)return;
   let vs='attribute vec2 a_position;void main(){gl_Position=vec4(a_position,0.0,1.0);}';
   let fs=[
