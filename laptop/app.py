@@ -954,6 +954,11 @@ details summary{color:#C084FC}
  .authhero h1{animation:heroReveal 1.05s cubic-bezier(.22,.61,.36,1) both}
  .brandline b{animation:nameReveal .9s cubic-bezier(.22,.61,.36,1) both}
  .bottomnav{backdrop-filter:blur(8px)}
+ .blob{animation:none;will-change:auto}
+ .hero-card h3{filter:drop-shadow(0 2px 0 rgba(124,58,237,.45))}
+ .hero-namewrap::before{animation:none}
+ .hosp-mono{animation:none;backdrop-filter:none}
+ .hchip{backdrop-filter:none}
 }
 .qstat{transition:border-color .35s,transform .35s}
 .qstat:hover{border-color:rgba(168,85,247,.4);transform:translateY(-3px)}
