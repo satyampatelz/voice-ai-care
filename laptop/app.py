@@ -1384,7 +1384,7 @@ async function staffLogin(){try{await api('/api/login/staff','POST',{staff_id:$(
 async function register(){if($('r_pw').value!==$('r_pw2').value){err('authErr','Passwords do not match. Please type the same password in both boxes.');return}let pwErr=doctorPasswordError($('r_pw').value);if(pwErr){err('authErr',pwErr);return}try{await api('/api/register','POST',{name:$('r_name').value,address:$('r_address').value,hospital_id:$('r_hid').value,mobile:$('r_mobile').value,email:$('r_email').value,password:$('r_pw').value});$('createBox').classList.add('hidden');$('regSuccessId').textContent=$('r_hid').value;$('regSuccessLine').textContent=$('r_name').value+' — your account is ready. Login with your Hospital ID and password.';$('regSuccess').classList.remove('hidden');$('regSuccess').scrollIntoView({behavior:'smooth',block:'center'})}catch(e){err('authErr',e.message)}}
 async function forgotReq(){try{let d=await api('/api/forgot/request','POST',{identifier:$('f_id').value});okbox('authOk',d.message)}catch(e){err('authErr',e.message)}}
 async function forgotReset(){let pwErr=doctorPasswordError($('f_pw').value);if(pwErr){err('authErr',pwErr);return}try{await api('/api/forgot/reset','POST',{identifier:$('f_id').value,otp:$('f_otp').value,new_password:$('f_pw').value});okbox('authOk','Password changed. Login now.');showAuth('doctor')}catch(e){err('authErr',e.message)}}
-async function logout(){try{await api('/api/logout','POST',{})}catch(e){} location.reload()}
+async function logout(){if(!confirm('Log out of Voice AI Care?'))return; try{await api('/api/logout','POST',{})}catch(e){} location.reload()}
 function buildNav(){
   let staffMode=ME.role!=='Doctor';
   // Staff nav = ONLY "Search Patient" (+ Logout below). Doctor nav unchanged.
