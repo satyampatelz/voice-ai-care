@@ -953,8 +953,10 @@ details summary{color:#C084FC}
  .hero-card h3::after{animation:none}
  .authhero h1{animation:heroReveal 1.05s cubic-bezier(.22,.61,.36,1) both}
  .brandline b{animation:nameReveal .9s cubic-bezier(.22,.61,.36,1) both}
- .bottomnav{backdrop-filter:blur(8px)}
- .blob{animation:none;will-change:auto}
+ .bottomnav{backdrop-filter:none}
+ .blob{display:none}
+ body::before{content:"";position:fixed;inset:0;z-index:0;pointer-events:none;background:radial-gradient(70% 45% at 12% 0%,rgba(124,58,237,.16),transparent 62%),radial-gradient(55% 40% at 92% 6%,rgba(45,212,191,.10),transparent 62%)}
+ .silk::before,.hero-card.silk::before{filter:none}
  .hero-card h3{filter:drop-shadow(0 2px 0 rgba(124,58,237,.45))}
  .hero-namewrap::before{animation:none}
  .hosp-mono{animation:none;backdrop-filter:none}
