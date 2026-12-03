@@ -959,6 +959,7 @@ details summary{color:#C084FC}
  .hero-namewrap::before{animation:none}
  .hosp-mono{animation:none;backdrop-filter:none}
  .hchip{backdrop-filter:none}
+ .marquee{display:none}
 }
 .qstat{transition:border-color .35s,transform .35s}
 .qstat:hover{border-color:rgba(168,85,247,.4);transform:translateY(-3px)}
