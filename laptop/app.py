@@ -962,6 +962,9 @@ details summary{color:#C084FC}
  .hosp-mono{animation:none;backdrop-filter:none}
  .hchip{backdrop-filter:none}
  .marquee{display:none}
+ .stat::after{mask-image:none;-webkit-mask-image:none;background:radial-gradient(130% 120% at 92% 0%,transparent 0%,rgba(13,13,16,.55) 42%,#0D0D10 78%),radial-gradient(var(--dotA) 1.15px,transparent 1.7px),radial-gradient(var(--dotB) 1px,transparent 1.55px);background-size:auto,13px 13px,22px 22px}
+ .hero-card{box-shadow:inset 0 1px 0 rgba(255,255,255,.10),0 12px 28px rgba(0,0,0,.4)}
+ .stat,.hero-card,.card{will-change:transform}
 }
 .qstat{transition:border-color .35s,transform .35s}
 .qstat:hover{border-color:rgba(168,85,247,.4);transform:translateY(-3px)}
