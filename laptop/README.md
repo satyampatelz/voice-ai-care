@@ -1,5 +1,14 @@
 # Voice AI Care
 
+## Security and reliability update
+
+- **Safer passwords** — doctor and staff passwords are stored with PBKDF2 hashing. Older saved passwords are upgraded automatically after a successful login.
+- **Safer OTP** — forgot-password OTP is 6 digits, expires in 10 minutes, allows limited attempts, and is sent only by SMS to the hospital mobile when Twilio SMS is connected. OTP is never shown on screen.
+- **Staff permission lock** — staff can search patients, view/update patient details and upload test results. Messages, calls, alerts, settings, staff management, activity and backup controls are doctor-only on the server too.
+- **Automatic scheduled messages** — medicine reminders, follow-up messages and report-ready messages are processed in the background at their scheduled India time. Without SMS keys they are honestly marked Simulated.
+- **Real report upload** — JPG, PNG, WebP and PDF report files up to 8 MB can be uploaded and opened later from Test Results.
+- **Daily backup** — database and uploaded report files are backed up automatically every day; the latest 14 daily backups are kept. Doctor can also create a backup from Settings.
+
 ## What's new in v5
 
 - **Light (day) theme** — sun/moon button in the top bar switches the whole app between the dark theme and a clean light theme for bright clinic rooms; the choice is remembered on the laptop.
@@ -35,7 +44,7 @@ All features, logins, APIs and data are unchanged — this is a visual restyle o
 
 - **Premium structured design** — sidebar app (Dashboard, Patients, Messages, Calls, Alerts, Staff, Activity, Settings), big spacious pages, animated colorful 3D-style glass design.
 - **Patients split view** — patient list on the left, details on the right side-by-side. Details show only when you click a patient (clean placeholder before that). The details panel is complete: header (avatar, name, Patient ID, age/gender, mobile, disease, language, follow-up, consent), quick stats (medicine times, messages sent, calls done, active alerts), action buttons (Call Patient, Send Message, Edit, Stop All Messages) and tabs — Overview / Medicine (today's reminders + replies) / Messages / Calls (with transcript) / Test Results / Edit. On mobile the list stacks on top and details open below with a smooth scroll. Direct link works too: `/?patient=RAM45M`.
-- **Test Results** — staff (or doctor) open a patient → **Test Results** tab → type Test Name (e.g. "Blood Sugar"), Result (e.g. "Fasting 118 mg/dL") and an optional report photo/file name → **Upload Test Result**. Every entry shows **"Uploaded by <Name> (<Role>) — date, time"**, so the doctor can see exactly which staff member uploaded what and when. Uploading also schedules the Report Ready message automatically (with one-tap Stop), and the Activity page records "<Name> uploaded test result <Test> for <PatientID>".
+- **Test Results** — staff (or doctor) open a patient → **Test Results** tab → type Test Name (e.g. "Blood Sugar"), Result (e.g. "Fasting 118 mg/dL") and an optional report photo/PDF file → **Upload Test Result**. Every entry shows **"Uploaded by <Name> (<Role>) — date, time"**, so the doctor can see exactly which staff member uploaded what and when. Uploading also schedules the Report Ready message automatically (with one-tap Stop), and the Activity page records "<Name> uploaded test result <Test> for <PatientID>".
 - **Staff ID + Password login** — the doctor creates each staff account (name, Staff ID, password, role, optional mobile). Staff login with Staff ID + password only (no OTP for staff). Doctor can turn a staff login ON/OFF and reset any staff password from the Staff page.
 - **Organization pass** — consistent page headers everywhere, red-alert count badge on the sidebar Alerts item, clear empty states ("No patients yet — Add your first patient"), dashboard in logical order (hero → stats → today's list → alerts → chart → summaries).
 - **Voice Calls finished (browser test)** — the AI speaks Hindi questions aloud, the patient answers by microphone or typing, transcript + summary are saved, serious words (bukhar, dard, saans…) create a red alert.
@@ -50,10 +59,10 @@ This app starts **completely clean**: no demo hospital, no sample patients. You 
 1. Start the app (steps below) and open it in your browser.
 2. The login screen shows **Doctor Login (left) and Staff Login (right)** side by side. First time, use the **Create Account** section centered in the middle below them (the "New hospital? Create account below" hint under Doctor Login scrolls to it). Fill: Hospital/Clinic Name, Address, your own Unique Hospital ID (small letters, e.g. `myclinic`), Mobile, Email, and a password. **Doctor password rule:** at least **2 capital letters, 2 small letters, 2 numbers and 2 special characters (like @ # $)** — the app tells you exactly what is missing if the password is weak. (This rule is for the doctor password only; staff passwords just need 4+ characters.)
 3. Login as Doctor with your Hospital ID + password. The dashboard starts empty — use **Add New Patient** to add your first real patient.
-4. Add staff from the **Staff** page: Staff Name, **Staff ID** (you choose it, small letters/numbers, e.g. `sunita01`), **Password** (you set it), Mobile (optional, contact only), and Role. Role dropdown has Doctor, Nurse, Receptionist, Pharmacist, Lab Technician, Compounder, Ward Boy, Manager — or choose **Other** and type any custom role (e.g. "X-Ray Technician"). **Staff login = Staff ID + password** (the ones you created — tell the staff member both). Staff passwords are stored hashed, never in plain text. From the Staff page you can turn any staff login ON/OFF and **Reset Password** for a staff member anytime. Doctor login is only Hospital ID + password (no OTP); the **Forgot Password?** link under Doctor Login resets the doctor password with an OTP — and if you forgot the Hospital ID itself, enter your Gmail or mobile number there and the Hospital ID is sent back with the OTP.
-5. Forgot password works the same way: enter Gmail / mobile number (or Hospital ID) → Send OTP → the message shows your **Hospital ID + OTP** (shown on screen until SMS is connected) → set a new password (same doctor password rule: 2 capital, 2 small, 2 numbers, 2 special characters).
+4. Add staff from the **Staff** page: Staff Name, **Staff ID** (you choose it, small letters/numbers, e.g. `sunita01`), **Password** (you set it), Mobile (optional, contact only), and Role. Role dropdown has Doctor, Nurse, Receptionist, Pharmacist, Lab Technician, Compounder, Ward Boy, Manager — or choose **Other** and type any custom role (e.g. "X-Ray Technician"). **Staff login = Staff ID + password** (the ones you created — tell the staff member both). Staff passwords are stored hashed, never in plain text. From the Staff page you can turn any staff login ON/OFF and **Reset Password** for a staff member anytime. Doctor login is only Hospital ID + password (no OTP); the **Forgot Password?** link under Doctor Login resets the doctor password with an SMS OTP when Twilio SMS is connected.
+5. Forgot password: enter Gmail / mobile number (or Hospital ID) → Send OTP → enter the 6-digit OTP received on the hospital mobile → set a new password (same doctor password rule: 2 capital, 2 small, 2 numbers, 2 special characters). For safety, OTP is never shown on screen.
 
-**Reset everything:** stop the app, delete `voicecare.db`, start again — back to a clean first run.
+**Reset everything:** stop the app, delete `voicecare.db`, `uploads/` and `backups/`, start again — back to a clean first run.
 
 ## Run on your laptop (Windows)
 
@@ -118,7 +127,7 @@ The **final AI voice picked by you** (female, Hindi, slow and clear) is saved in
 
 ## Your data
 
-All data is saved in one file next to `app.py`: **`voicecare.db`** (created automatically on first run). Delete that file to start completely fresh (first-run account creation again). Provider keys are saved in the same file — keep it private.
+Patient and hospital data is saved next to `app.py` in **`voicecare.db`**. Uploaded report files are saved in **`uploads/`**. Daily backup ZIP files are saved in **`backups/`** and include the database plus uploaded reports. Provider keys are saved in the database — keep the database, uploads and backups private.
 
 ## What to test
 
