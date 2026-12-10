@@ -37,6 +37,9 @@ def now_iso():
 def db():
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
+    # Scheduler/backup threads and web requests share one SQLite file;
+    # wait briefly for a lock instead of failing with "database is locked".
+    conn.execute("PRAGMA busy_timeout = 5000")
     return conn
 
 def init_db():

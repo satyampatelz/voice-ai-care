@@ -1,5 +1,20 @@
+# Patient/hospital data — never commit
 voicecare.db
-__pycache__/
-*.pyc
+voicecare.db-journal
+voicecare.db-wal
+voicecare.db-shm
 uploads/
 backups/
+voicecare-*.zip
+
+# Secrets / local config
+.env
+
+# Python
+__pycache__/
+*.pyc
+
+# Logs and OS junk
+*.log
+.DS_Store
+Thumbs.db
