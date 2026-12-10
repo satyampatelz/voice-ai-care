@@ -1,0 +1,90 @@
+"""Helper tests for Voice AI Care (laptop/app.py).
+
+Run from the repo root:
+    python -m unittest discover -s laptop/tests -v
+or from the laptop folder:
+    python -m unittest discover -s tests -v
+
+Importing app.py is safe: it only defines constants/functions and starts
+the server under `if __name__ == "__main__"`.
+"""
+import os
+import sqlite3
+import sys
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+import app  # noqa: E402
+
+
+class PasswordRuleTests(unittest.TestCase):
+    def test_strong_doctor_password_passes(self):
+        self.assertIsNone(app.password_ok("ABcd12@#"))
+
+    def test_weak_password_names_what_is_missing(self):
+        error = app.password_ok("abc123")
+        self.assertIsNotNone(error)
+        self.assertIn("capital", error)
+        self.assertIn("special", error)
+
+    def test_empty_password_is_rejected(self):
+        self.assertIsNotNone(app.password_ok(""))
+
+
+class PasswordHashTests(unittest.TestCase):
+    def test_hash_is_not_plaintext_and_verifies(self):
+        stored = app.hash_password("Secret1!")
+        self.assertNotIn("Secret1!", stored)
+        self.assertTrue(stored.startswith("pbkdf2_sha256$"))
+        self.assertTrue(app.verify_password("Secret1!", stored))
+        self.assertFalse(app.verify_password("wrong", stored))
+
+    def test_same_password_hashes_differently_each_time(self):
+        self.assertNotEqual(app.hash_password("x"), app.hash_password("x"))
+
+    def test_hashed_password_needs_no_rehash(self):
+        self.assertFalse(app.password_needs_rehash(app.hash_password("x")))
+        self.assertTrue(app.password_needs_rehash("plain-old-password"))
+
+
+class PatientIdTests(unittest.TestCase):
+    def setUp(self):
+        self.conn = sqlite3.connect(":memory:")
+        self.conn.execute(
+            "CREATE TABLE patients (hospital_pk INTEGER, patient_id TEXT)"
+        )
+
+    def tearDown(self):
+        self.conn.close()
+
+    def test_id_is_name_age_gender(self):
+        self.assertEqual(
+            app.make_patient_id(self.conn, 1, "Ramesh", 45, "Male"), "RAM45M"
+        )
+
+    def test_duplicate_id_gets_suffix(self):
+        self.conn.execute("INSERT INTO patients VALUES (1, 'RAM45M')")
+        self.assertEqual(
+            app.make_patient_id(self.conn, 1, "Ramesh", 45, "Male"), "RAM45M-1"
+        )
+
+    def test_same_id_allowed_in_another_hospital(self):
+        self.conn.execute("INSERT INTO patients VALUES (2, 'RAM45M')")
+        self.assertEqual(
+            app.make_patient_id(self.conn, 1, "Ramesh", 45, "Male"), "RAM45M"
+        )
+
+
+class OtpHashTests(unittest.TestCase):
+    def test_otp_is_stored_hashed_not_plain(self):
+        digest = app.otp_hash(1, "123456")
+        self.assertNotEqual(digest, "123456")
+        self.assertEqual(len(digest), 64)
+
+    def test_otp_hash_depends_on_hospital(self):
+        self.assertNotEqual(app.otp_hash(1, "123456"), app.otp_hash(2, "123456"))
+
+
+if __name__ == "__main__":
+    unittest.main()
