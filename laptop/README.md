@@ -1,5 +1,19 @@
 # Voice AI Care
 
+
+**Live site:** https://voiceaicare.duckdns.org
+
+> **Honest status:** there are no demo logins and no sample patients — each
+> hospital creates its own account and adds its own data. Real SMS,
+> WhatsApp and phone calls need a paid provider (such as Twilio/Exotel);
+> without provider keys, messages and calls are clearly marked
+> **Simulated** / Browser Test and nothing is actually sent.
+
+**More docs:** [Security](SECURITY.md) ·
+[Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md) ·
+[Deployment & backup](docs/DEPLOYMENT_AND_BACKUP.md)
+Patient care messages **and voice calls** for small hospitals and clinics. Staff add a patient, and the system sends medicine reminders, follow-up messages, report-ready messages and extra-test messages — plus Hindi voice calls that ask fixed questions. The nurse only sees a red alert when something is wrong — a helper, not a burden.
+
 ## Security and reliability update
 
 - **Safer passwords** — doctor and staff passwords are stored with PBKDF2 hashing. Older saved passwords are upgraded automatically after a successful login.
@@ -24,7 +38,6 @@
 - **Clickable dashboard strip** — the moving text under the hospital name is now clickable (Medicine Reminders → Messages, Follow-up Care → Patients, Report/Red Alerts → Alerts, Voice Calls → Calls) and pauses when you hover it.
 - **Create Account feedback** — after creating an account you now see a clear green "Account created successfully!" message right at the form, the form clears, your Hospital ID is filled into Doctor Login automatically and the password box is focused. Errors scroll into view too.
 
-Patient care messages **and voice calls** for small hospitals and clinics. Staff add a patient, and the system sends medicine reminders, follow-up messages, report-ready messages and extra-test messages — plus Hindi voice calls that ask fixed questions. The nurse only sees a red alert when something is wrong — a helper, not a burden.
 
 ## Design v3 (big premium editorial upgrade)
 
