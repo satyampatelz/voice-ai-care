@@ -2,6 +2,10 @@
 
 Patient care coordination for small hospitals and clinics in Bharat. Staff add a patient, and the system schedules medicine reminders, follow-up messages, report-ready messages and extra-test messages. The nurse only sees an alert when something is wrong — a helper, not a burden.
 
+**Live links:**
+- https://voiceaicare.duckdns.org
+- https://130-210-38-251.sslip.io
+
 > **Status — which version is current:** The **laptop version** in [`laptop/`](laptop/) is the main, current version. It has the messages above, a Hindi voice-call test that runs in the browser (final picked female voice, fixed questions only), staff logins created by the doctor, test-result uploads, and **real SMS via Twilio** when you add your keys in Settings — without keys, messages are honestly marked **Simulated**, never faked. Real phone calls to patients' mobiles and real WhatsApp sending are not connected yet. The **web demo** (client/server in this repo) is the older message-only version; everything in it is simulated.
 
 ## Demo login (web demo only)
