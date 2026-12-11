@@ -1,7 +1,9 @@
 # Voice AI Care
 
 
-**Live site:** https://voiceaicare.duckdns.org
+**Live links:**
+- https://voiceaicare.duckdns.org
+- https://130-210-38-251.sslip.io
 
 > **Honest status:** there are no demo logins and no sample patients — each
 > hospital creates its own account and adds its own data. Real SMS,
