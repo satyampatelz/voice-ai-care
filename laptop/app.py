@@ -7,7 +7,7 @@ v2: premium structured UI, browser voice-call test (SpeechSynthesis +
 SpeechRecognition), real SMS via Twilio when keys are added in Settings.
 Without provider keys, messages/calls are clearly marked Simulated/Test.
 """
-import json, os, re, sqlite3, secrets, webbrowser, threading, base64, hashlib, time, zipfile, mimetypes
+import json, os, re, sqlite3, secrets, webbrowser, threading, base64, hashlib, time, zipfile, mimetypes, gzip
 import urllib.request, urllib.parse, urllib.error
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from http.cookies import SimpleCookie
@@ -34,16 +34,40 @@ def today_ist():
 def now_iso():
     return now_dt().isoformat(timespec="seconds")
 
+class _Conn(sqlite3.Connection):
+    """Connection whose commit() retries briefly on a locked database
+    instead of failing the request. The transaction is still open when
+    commit hits a lock, so retrying commit cannot duplicate writes."""
+    def commit(self):
+        for attempt in range(8):
+            try:
+                return super().commit()
+            except sqlite3.OperationalError as e:
+                if "locked" not in str(e).lower() or attempt == 7:
+                    raise
+                time.sleep(0.05 * (2 ** attempt))
+
 def db():
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(DB_PATH, timeout=30, factory=_Conn)
     conn.row_factory = sqlite3.Row
-    # Scheduler/backup threads and web requests share one SQLite file;
-    # wait briefly for a lock instead of failing with "database is locked".
-    conn.execute("PRAGMA busy_timeout = 5000")
+    # WAL (enabled once in init_db, stored in the DB file) lets readers run
+    # while one writer writes. busy_timeout makes writers queue inside
+    # SQLite instead of erroring; synchronous=NORMAL is the safe WAL
+    # setting (still crash-safe, far fewer fsyncs than FULL).
+    conn.execute("PRAGMA busy_timeout = 30000")
+    conn.execute("PRAGMA synchronous = NORMAL")
+    conn.execute("PRAGMA cache_size = -8000")
+    conn.execute("PRAGMA temp_store = MEMORY")
+    conn.execute("PRAGMA mmap_size = 67108864")
+    conn.execute("PRAGMA foreign_keys = ON")
     return conn
 
 def init_db():
     conn = db(); c = conn.cursor()
+    try:
+        c.execute("PRAGMA journal_mode = WAL")
+    except Exception:
+        pass
     c.executescript("""
     CREATE TABLE IF NOT EXISTS hospitals(
       id INTEGER PRIMARY KEY AUTOINCREMENT, hospital_id TEXT UNIQUE, name TEXT,
@@ -120,7 +144,33 @@ def init_db():
                  "ALTER TABLE otps ADD COLUMN attempts INTEGER DEFAULT 0"):
         try: c.execute(stmt)
         except Exception: pass
-    conn.commit()
+    # Indexes for the hot paths (dashboard counts, patient search,
+    # scheduler scan, per-patient history). IF NOT EXISTS = safe on
+    # every start, including the live DB.
+    for stmt in (
+        "CREATE INDEX IF NOT EXISTS idx_patients_hosp ON patients(hospital_pk, id)",
+        "CREATE INDEX IF NOT EXISTS idx_patients_pid ON patients(hospital_pk, patient_id)",
+        "CREATE INDEX IF NOT EXISTS idx_patients_followup ON patients(hospital_pk, followup_at)",
+        "CREATE INDEX IF NOT EXISTS idx_messages_hosp_sched ON messages(hospital_pk, scheduled_at)",
+        "CREATE INDEX IF NOT EXISTS idx_messages_hosp_created ON messages(hospital_pk, created_at)",
+        "CREATE INDEX IF NOT EXISTS idx_messages_patient ON messages(patient_pk, id)",
+        "CREATE INDEX IF NOT EXISTS idx_messages_due ON messages(status, scheduled_at)",
+        "CREATE INDEX IF NOT EXISTS idx_alerts_hosp ON alerts(hospital_pk, id)",
+        "CREATE INDEX IF NOT EXISTS idx_alerts_patient ON alerts(patient_pk, id)",
+        "CREATE INDEX IF NOT EXISTS idx_calls_hosp_created ON calls(hospital_pk, created_at)",
+        "CREATE INDEX IF NOT EXISTS idx_calls_patient ON calls(patient_pk, id)",
+        "CREATE INDEX IF NOT EXISTS idx_summaries_hosp_created ON summaries(hospital_pk, created_at)",
+        "CREATE INDEX IF NOT EXISTS idx_summaries_patient ON summaries(patient_pk, id)",
+        "CREATE INDEX IF NOT EXISTS idx_activity_hosp ON activity(hospital_pk, id)",
+        "CREATE INDEX IF NOT EXISTS idx_activity_patient ON activity(hospital_pk, patient_pk, id)",
+        "CREATE INDEX IF NOT EXISTS idx_reports_patient ON reports(patient_pk, id)",
+        "CREATE INDEX IF NOT EXISTS idx_staff_hosp ON staff(hospital_pk, id)",
+        "CREATE INDEX IF NOT EXISTS idx_staff_login ON staff(lower(staff_id))",
+        "CREATE INDEX IF NOT EXISTS idx_otps_lookup ON otps(kind, hospital_pk, used, id)",
+        "CREATE INDEX IF NOT EXISTS idx_auth_attempts ON auth_attempts(attempt_key, created_at)",
+    ):
+        try: c.execute(stmt)
+        except Exception: pass
     conn.commit()
     conn.close()
 
@@ -132,10 +182,15 @@ def make_patient_id(conn, hospital_pk, name, age, gender):
     g = (gender or "O").upper()[:1]
     if g not in "MFO": g = "O"
     base = f"{letters}{age_str}{g}"
-    pid, n = base, 1
-    while conn.execute("SELECT 1 FROM patients WHERE hospital_pk=? AND patient_id=?", (hospital_pk,pid)).fetchone():
-        pid = f"{base}-{n}"; n += 1
-    return pid
+    taken = {r[0] for r in conn.execute(
+        "SELECT patient_id FROM patients WHERE hospital_pk=? AND (patient_id=? OR patient_id LIKE ?)",
+        (hospital_pk, base, base + "-%"))}
+    if base not in taken:
+        return base
+    n = 1
+    while f"{base}-{n}" in taken:
+        n += 1
+    return f"{base}-{n}"
 
 def log_activity(conn, hospital_pk, who, what, sess=None, patient_pk=None, patient_id=""):
     actor_name, actor_id, actor_role = who, "", ""
@@ -426,7 +481,13 @@ def make_backup(force=False):
     src = db()
     dst = sqlite3.connect(tmp_db)
     try:
+        # sqlite3 backup API is WAL-safe: the copy is a consistent,
+        # restorable DB even while writes are happening.
         src.backup(dst)
+        try:
+            src.execute("PRAGMA wal_checkpoint(PASSIVE)")
+        except Exception:
+            pass
     finally:
         dst.close(); src.close()
     tmp_zip = target + ".tmp"
@@ -457,20 +518,107 @@ def backup_loop():
             pass
         time.sleep(6 * 60 * 60)
 
+_FILE_CACHE = {}
+_DASHBOARD_CACHE = {}  # hospital_pk -> (monotonic_time, json_bytes)
+_DASHBOARD_LOCK = threading.Lock()
+
+def _cached_file(fpath):
+    """Read a static file once; re-read only if it changes on disk."""
+    try:
+        mtime = os.path.getmtime(fpath)
+    except OSError:
+        return None
+    hit = _FILE_CACHE.get(fpath)
+    if hit and hit[0] == mtime:
+        return hit[1]
+    with open(fpath, "rb") as f:
+        data = f.read()
+    _FILE_CACHE[fpath] = (mtime, data)
+    return data
+
 class Handler(BaseHTTPRequestHandler):
+    # HTTP/1.1 keep-alive: every response path below sends an exact
+    # Content-Length, so connections can be reused safely. timeout
+    # stops slow/idle clients holding a thread forever.
+    protocol_version = "HTTP/1.1"
+    timeout = 30
+    server_version = "VoiceAICare"
+    sys_version = ""
     def log_message(self, fmt, *args): pass
-    def send_json(self, obj, code=200, cookie=None):
-        data = json.dumps(obj).encode()
+    def _wants_gzip(self):
+        return "gzip" in (self.headers.get("Accept-Encoding") or "").lower()
+    def send_bytes(self, data, content_type, code=200, cache_control=None,
+                   etag=None, cookie=None, extra_headers=None, pre_gzipped=None):
+        self._sent = True
+        if etag and code == 200 and (self.headers.get("If-None-Match") or "").strip() == etag:
+            self.send_response(304)
+            self.send_header("ETag", etag)
+            if cache_control: self.send_header("Cache-Control", cache_control)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        body, encoding = data, None
+        compressible = content_type.startswith(("text/", "application/json",
+            "application/javascript", "application/manifest"))
+        if compressible and len(data) > 1024 and self._wants_gzip():
+            body = pre_gzipped if pre_gzipped is not None else gzip.compress(data, 6)
+            encoding = "gzip"
         self.send_response(code)
-        self.send_header("Content-Type","application/json; charset=utf-8")
-        self.send_header("Content-Length",str(len(data)))
+        self.send_header("Content-Type", content_type)
+        if cache_control: self.send_header("Cache-Control", cache_control)
+        if etag: self.send_header("ETag", etag)
+        if encoding:
+            self.send_header("Content-Encoding", encoding)
+            self.send_header("Vary", "Accept-Encoding")
         if cookie: self.send_header("Set-Cookie", cookie)
-        self.end_headers(); self.wfile.write(data)
+        for k, v in (extra_headers or []):
+            self.send_header(k, v)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+    def send_json(self, obj, code=200, cookie=None):
+        self.send_bytes(json.dumps(obj).encode(),
+                        "application/json; charset=utf-8", code, cookie=cookie)
     def read_json(self):
-        n = int(self.headers.get("Content-Length") or 0)
-        if n <= 0 or n > 12 * 1024 * 1024: return {}
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            self.close_connection = True
+            return {}
+        if n <= 0:
+            return {}
+        if n > 12 * 1024 * 1024:
+            # Body left unread -> cannot reuse this connection.
+            self.close_connection = True
+            return {}
         try: return json.loads(self.rfile.read(n).decode("utf-8"))
         except Exception: return {}
+    def _guard(self, fn):
+        """Never drop a connection silently: locked DB -> clean 503,
+        other errors -> clean 500 JSON (if nothing sent yet)."""
+        self._sent = False
+        try:
+            fn()
+        except (BrokenPipeError, ConnectionResetError):
+            self.close_connection = True
+        except sqlite3.OperationalError as e:
+            self.close_connection = True
+            if not self._sent:
+                try:
+                    if "locked" in str(e).lower():
+                        self.send_json({"error": "Server is busy right now. Please try again in a few seconds."}, 503)
+                    else:
+                        self.send_json({"error": "Database error. Please try again."}, 500)
+                except Exception:
+                    pass
+        except Exception:
+            self.close_connection = True
+            if not self._sent:
+                try:
+                    self.send_json({"error": "Something went wrong. Please try again."}, 500)
+                except Exception:
+                    pass
     def client_ip(self):
         forwarded = (self.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
         return forwarded or (self.client_address[0] if self.client_address else "unknown")
@@ -504,39 +652,41 @@ class Handler(BaseHTTPRequestHandler):
         self.send_json({"error":"Doctor only"},403)
         return False
 
-    def do_GET(self):
+    def do_GET(self): self._guard(self._get)
+    def do_HEAD(self): self._guard(self._get)
+    def _get(self):
         parsed = urlparse(self.path); path = parsed.path
         if path in ("/","/index.html"):
-            data = HTML.encode()
-            self.send_response(200); self.send_header("Content-Type","text/html; charset=utf-8")
-            self.send_header("Cache-Control","no-store")
-            self.send_header("Content-Length",str(len(data))); self.end_headers(); self.wfile.write(data); return
+            # no-cache + ETag: browser revalidates, unchanged page = tiny
+            # 304 reply instead of the full 128 KB; changed page = fresh.
+            return self.send_bytes(HTML_BYTES, "text/html; charset=utf-8",
+                cache_control="no-cache", etag=HTML_ETAG, pre_gzipped=HTML_GZIP)
         if path == "/manifest.json":
-            data = MANIFEST.encode()
-            self.send_response(200); self.send_header("Content-Type","application/manifest+json")
-            self.send_header("Content-Length",str(len(data))); self.end_headers(); self.wfile.write(data); return
+            return self.send_bytes(MANIFEST_BYTES, "application/manifest+json",
+                cache_control="public, max-age=86400", etag=MANIFEST_ETAG)
         if path == "/sw.js":
-            data = SERVICE_WORKER.encode()
-            self.send_response(200); self.send_header("Content-Type","application/javascript")
-            self.send_header("Cache-Control","no-store")
-            self.send_header("Content-Length",str(len(data))); self.end_headers(); self.wfile.write(data); return
+            # Service worker must always revalidate so updates land fast.
+            return self.send_bytes(SW_BYTES, "application/javascript",
+                cache_control="no-cache", etag=SW_ETAG)
         if path in ("/icon-192.png","/icon-512.png"):
             fpath = os.path.join(os.path.dirname(os.path.abspath(__file__)), path[1:])
-            if not os.path.isfile(fpath):
+            data = _cached_file(fpath)
+            if data is None:
                 return self.send_json({"error":"Not found"},404)
-            with open(fpath,"rb") as f: data = f.read()
-            self.send_response(200); self.send_header("Content-Type","image/png")
-            self.send_header("Content-Length",str(len(data))); self.end_headers(); self.wfile.write(data); return
+            etag = '"' + hashlib.sha256(data).hexdigest()[:16] + '"'
+            return self.send_bytes(data, "image/png",
+                cache_control="public, max-age=604800", etag=etag)
         if path.startswith("/voice/"):
             fname = os.path.basename(path)
             if not fname.endswith(".mp3") or fname != path[len("/voice/"):]:
                 return self.send_json({"error":"Not found"},404)
             fpath = os.path.join(os.path.dirname(os.path.abspath(__file__)), "voice", fname)
-            if not os.path.isfile(fpath):
+            data = _cached_file(fpath)
+            if data is None:
                 return self.send_json({"error":"Not found"},404)
-            with open(fpath,"rb") as f: data = f.read()
-            self.send_response(200); self.send_header("Content-Type","audio/mpeg")
-            self.send_header("Content-Length",str(len(data))); self.end_headers(); self.wfile.write(data); return
+            etag = '"' + hashlib.sha256(data).hexdigest()[:16] + '"'
+            return self.send_bytes(data, "audio/mpeg",
+                cache_control="public, max-age=604800", etag=etag)
         conn = db()
         try:
             if path == "/api/status":
@@ -552,38 +702,65 @@ class Handler(BaseHTTPRequestHandler):
             hid = sess["hospital_pk"]
             if path == "/api/dashboard":
                 if sess["role"]!="Doctor": return self.send_json({"error":"Doctor only"},403)
-                today = today_ist().isoformat()
-                msgs_today = conn.execute("SELECT COUNT(*) c FROM messages WHERE hospital_pk=? AND substr(scheduled_at,1,10)=?", (hid,today)).fetchone()["c"]
-                fu_today = conn.execute("SELECT COUNT(*) c FROM patients WHERE hospital_pk=? AND substr(followup_at,1,10)=?", (hid,today)).fetchone()["c"]
-                calls_today = conn.execute("SELECT COUNT(*) c FROM calls WHERE hospital_pk=? AND substr(created_at,1,10)=?", (hid,today)).fetchone()["c"]
+                # 2-second cache: a burst of dashboard opens (morning
+                # login rush) computes once instead of 1000 times.
+                # Data shown is at most 2 seconds old.
+                with _DASHBOARD_LOCK:
+                    hit = _DASHBOARD_CACHE.get(hid)
+                if hit and time.monotonic() - hit[0] < 2:
+                    return self.send_bytes(hit[1], "application/json; charset=utf-8")
+                # Range comparisons (>= today, < tomorrow) instead of
+                # substr(col,1,10)=today so the indexes are actually used.
+                today_d = today_ist()
+                today = today_d.isoformat()
+                tomorrow = (today_d + timedelta(days=1)).isoformat()
+                week_ago = (today_d - timedelta(days=6)).isoformat()
+                msgs_today = conn.execute("SELECT COUNT(*) c FROM messages WHERE hospital_pk=? AND scheduled_at>=? AND scheduled_at<?", (hid,today,tomorrow)).fetchone()["c"]
+                fu_today = conn.execute("SELECT COUNT(*) c FROM patients WHERE hospital_pk=? AND followup_at>=? AND followup_at<?", (hid,today,tomorrow)).fetchone()["c"]
+                calls_today = conn.execute("SELECT COUNT(*) c FROM calls WHERE hospital_pk=? AND created_at>=? AND created_at<?", (hid,today,tomorrow)).fetchone()["c"]
                 alerts = [dict(r) for r in conn.execute("SELECT * FROM alerts WHERE hospital_pk=? ORDER BY id DESC LIMIT 20",(hid,))]
                 active_alerts = conn.execute("SELECT COUNT(*) c FROM alerts WHERE hospital_pk=? AND COALESCE(resolved,0)=0", (hid,)).fetchone()["c"]
-                todays = [dict(r) for r in conn.execute("SELECT * FROM messages WHERE hospital_pk=? AND substr(scheduled_at,1,10)=? ORDER BY id DESC LIMIT 30",(hid,today))]
-                replies = conn.execute("SELECT COUNT(*) c FROM summaries WHERE hospital_pk=? AND substr(created_at,1,10)=?", (hid,today)).fetchone()["c"]
+                todays = [dict(r) for r in conn.execute("SELECT * FROM messages WHERE hospital_pk=? AND scheduled_at>=? AND scheduled_at<? ORDER BY id DESC LIMIT 30",(hid,today,tomorrow))]
+                replies = conn.execute("SELECT COUNT(*) c FROM summaries WHERE hospital_pk=? AND created_at>=? AND created_at<?", (hid,today,tomorrow)).fetchone()["c"]
+                # One grouped query for the 7-day chart (was 7 queries).
+                counts = {r["d"]: r["c"] for r in conn.execute(
+                    "SELECT substr(created_at,1,10) d, COUNT(*) c FROM messages "
+                    "WHERE hospital_pk=? AND created_at>=? AND created_at<? GROUP BY d",
+                    (hid, week_ago, tomorrow))}
                 chart = []
                 for i in range(6,-1,-1):
-                    d = (today_ist()-timedelta(days=i)).isoformat()
-                    cnt = conn.execute("SELECT COUNT(*) c FROM messages WHERE hospital_pk=? AND substr(created_at,1,10)=?", (hid,d)).fetchone()["c"]
-                    chart.append({"day": d[5:], "count": cnt})
-                return self.send_json({"messages_today":msgs_today,"followups_today":fu_today,
+                    d = (today_d-timedelta(days=i)).isoformat()
+                    chart.append({"day": d[5:], "count": counts.get(d, 0)})
+                payload = json.dumps({"messages_today":msgs_today,"followups_today":fu_today,
                     "calls_today":calls_today,"alerts":alerts,"active_alerts":active_alerts,
                     "todays_messages":todays,"replies_today":replies,"chart":chart,
-                    "patients_total":conn.execute("SELECT COUNT(*) c FROM patients WHERE hospital_pk=?", (hid,)).fetchone()["c"]})
+                    "patients_total":conn.execute("SELECT COUNT(*) c FROM patients WHERE hospital_pk=?", (hid,)).fetchone()["c"]}).encode()
+                with _DASHBOARD_LOCK:
+                    _DASHBOARD_CACHE[hid] = (time.monotonic(), payload)
+                return self.send_bytes(payload, "application/json; charset=utf-8")
             if path == "/api/patients":
                 q = (parse_qs(parsed.query).get("search",[""])[0] or "").strip()
                 # Staff see patients ONLY through search — no full list without a query.
                 if sess["role"]!="Doctor" and not q:
                     return self.send_json({"patients":[]})
                 words = q.lower().split()
-                rows = conn.execute("SELECT * FROM patients WHERE hospital_pk=? ORDER BY id DESC",(hid,)).fetchall()
-                out=[]
-                for r in rows:
-                    d=patient_dict(r)
-                    if words:
-                        hay=(d["patient_id"]+" "+d["name"]+" "+(d["mobile"] or "")+" "+(d["disease"] or "")).lower()
-                        if not all(w in hay for w in words): continue
-                    out.append(d)
-                return self.send_json({"patients":out})
+                if words:
+                    # Filter in SQL (partial-name match on every word)
+                    # instead of loading all patients into Python.
+                    cond = " AND ".join(
+                        "(lower(patient_id) LIKE ? OR lower(name) LIKE ? "
+                        "OR lower(COALESCE(mobile,'')) LIKE ? "
+                        "OR lower(COALESCE(disease,'')) LIKE ?)" for _ in words)
+                    params = [hid]
+                    for w in words:
+                        like = "%" + w.replace("%", "").replace("_", "") + "%"
+                        params += [like, like, like, like]
+                    rows = conn.execute(
+                        f"SELECT * FROM patients WHERE hospital_pk=? AND {cond} ORDER BY id DESC",
+                        params).fetchall()
+                else:
+                    rows = conn.execute("SELECT * FROM patients WHERE hospital_pk=? ORDER BY id DESC",(hid,)).fetchall()
+                return self.send_json({"patients":[patient_dict(r) for r in rows]})
             m = re.match(r"/api/reports/(\d+)/file$", path)
             if m:
                 report = conn.execute("SELECT * FROM reports WHERE id=? AND hospital_pk=?", (int(m.group(1)), hid)).fetchone()
@@ -598,13 +775,11 @@ class Handler(BaseHTTPRequestHandler):
                 with open(fpath, "rb") as f:
                     data = f.read()
                 safe_name = re.sub(r'[^A-Za-z0-9._-]', '_', report["file_name"] or os.path.basename(fpath))
-                self.send_response(200)
-                self.send_header("Content-Type", report["file_type"] or mimetypes.guess_type(fpath)[0] or "application/octet-stream")
-                self.send_header("Content-Disposition", f'inline; filename="{safe_name}"')
-                self.send_header("X-Content-Type-Options", "nosniff")
-                self.send_header("Cache-Control", "private, no-store")
-                self.send_header("Content-Length", str(len(data)))
-                self.end_headers(); self.wfile.write(data); return
+                return self.send_bytes(data,
+                    report["file_type"] or mimetypes.guess_type(fpath)[0] or "application/octet-stream",
+                    cache_control="private, no-store",
+                    extra_headers=[("Content-Disposition", f'inline; filename="{safe_name}"'),
+                                   ("X-Content-Type-Options", "nosniff")])
             m = re.match(r"/api/patients/(\d+)$", path)
             if m:
                 ppk=int(m.group(1))
@@ -650,7 +825,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json({"error":"Not found"},404)
         finally: conn.close()
 
-    def do_POST(self):
+    def do_POST(self): self._guard(self._post)
+    def _post(self):
         path = urlparse(self.path).path; body = self.read_json(); conn = db()
         try:
             if path == "/api/login/doctor":
@@ -738,6 +914,9 @@ class Handler(BaseHTTPRequestHandler):
                 if not name: return self.send_json({"error":"Patient name is required."},400)
                 if not body.get("consent"): return self.send_json({"error":"Please tick: Patient agreed to receive AI messages."},400)
                 age=body.get("age") or 0; gender=(body.get("gender") or "O").upper()[:1]
+                # Take the write lock up front: concurrent adds queue
+                # inside SQLite (busy_timeout) instead of failing midway.
+                conn.execute("BEGIN IMMEDIATE")
                 pid = make_patient_id(conn,hid,name,age,gender)
                 days = int(body.get("followup_days") or 7)
                 fu = body.get("followup_at") or (now_dt()+timedelta(days=days)).strftime("%Y-%m-%dT10:00")
@@ -953,7 +1132,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json({"error":"Not found"},404)
         finally: conn.close()
 
-    def do_PUT(self):
+    def do_PUT(self): self._guard(self._put)
+    def _put(self):
         path=urlparse(self.path).path; body=self.read_json(); conn=db()
         try:
             sess=self.session(conn)
@@ -2292,13 +2472,30 @@ if(window.speechSynthesis){speechSynthesis.getVoices();speechSynthesis.onvoicesc
 </script></body></html>
 """
 
+# Precompute once at startup: homepage bytes, its gzip form (sent as-is
+# to browsers that accept gzip — no per-request compression CPU), ETags.
+HTML_BYTES = HTML.encode()
+HTML_GZIP = gzip.compress(HTML_BYTES, 9)
+HTML_ETAG = '"' + hashlib.sha256(HTML_BYTES).hexdigest()[:16] + '"'
+MANIFEST_BYTES = MANIFEST.encode()
+MANIFEST_ETAG = '"' + hashlib.sha256(MANIFEST_BYTES).hexdigest()[:16] + '"'
+SW_BYTES = SERVICE_WORKER.encode()
+SW_ETAG = '"' + hashlib.sha256(SW_BYTES).hexdigest()[:16] + '"'
+
+class Server(ThreadingHTTPServer):
+    # Default accept queue is only 5 — under a burst most connections
+    # timed out before the app ever saw them. 2048 lets them queue.
+    request_queue_size = 2048
+    daemon_threads = True
+    allow_reuse_address = True
+
 def main():
     init_db()
     os.makedirs(UPLOAD_DIR, exist_ok=True)
     os.makedirs(BACKUP_DIR, exist_ok=True)
     threading.Thread(target=scheduler_loop, daemon=True).start()
     threading.Thread(target=backup_loop, daemon=True).start()
-    server = ThreadingHTTPServer((HOST, PORT), Handler)
+    server = Server((HOST, PORT), Handler)
     url = f"http://127.0.0.1:{PORT}"
     print(f"Voice AI Care running at http://127.0.0.1:{PORT}", flush=True)
     try:
