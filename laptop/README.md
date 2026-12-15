@@ -15,6 +15,52 @@
 [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md) ·
 [Deployment & backup](docs/DEPLOYMENT_AND_BACKUP.md)
 
+## Sab rakho, default WhatsApp + Free Link Call (15 December 2026)
+
+- User faisla: **sab raste rakho, default WhatsApp.** Settings me ek simple
+  control hai — **Default way to talk to patient**: WhatsApp (default),
+  Free Link Call, SMS, ya Normal Call. Patient page par default rasta
+  pehle dikhta hai, baki saare option bhi wahi rehte hain — kuch hataya
+  nahi gaya.
+- **Free Link Call:** patient page par **Copy Talk Link** ya **Send Talk
+  Link on WhatsApp** dabayein (call type chunein: Follow-up default,
+  Medicine / Report / Test / Condition). Patient link khol kar bada
+  button dabata hai, browser me AI fixed sawal puchegi, patient bol kar
+  ya likh kar jawab dega. Jawab call record (**Free Link Call**) me save
+  hota hai; serious baat (bukhar/dard/saans) par red alert + doctor ko
+  notification jata hai (30-minute spam guard ke saath). Link 7 din
+  chalta hai, naya link banne par purana band ho jata hai, doctor link
+  band bhi kar sakta hai. Database me token ka sirf hash rehta hai;
+  galat/purana link koi data nahi dikhata. **Ye browser mic wali voice
+  call hai, WhatsApp ke andar wali call nahi** — isiliye call ka paisa
+  nahi lagta, lekin patient ke phone me internet aur mic permission
+  chahiye (likh kar jawab hamesha chalega).
+- Default rasta **Free Link Call** ho toh follow-up reminder (ek din
+  pehle shaam 7, usi din subah 8 — time waisa hi) ke saath taaza talk
+  link jud jata hai, jab Settings me **Public URL** bhara ho aur message
+  free-form channel se jaye. MSG91 template route par link nahi ja
+  sakta — wahan template variable hi jayenge.
+- **Whisper + Piper (optional server voice):** talk page bina iske bhi
+  chalti hai — browser bolega aur browser sunega. Server par install ho
+  toh Settings ke **Server Voice** section me command/model daalein (ya
+  env `VAC_WHISPER_CMD`, `VAC_WHISPER_MODEL`, `VAC_PIPER_CMD`,
+  `VAC_PIPER_MODEL`), phir Whisper sunega aur Piper bolega. Install na
+  ho toh server saaf error deta hai aur page browser par gir jati hai —
+  nakli awaaz/text kabhi nahi. Model app ke saath bundle nahi hota.
+  Oracle (Ubuntu ARM) par optional install:
+  1. `sudo apt update && sudo apt install -y ffmpeg python3-venv`
+  2. `python3 -m venv ~/voice-venv && ~/voice-venv/bin/pip install faster-whisper`
+     — phir ek chhoti wrapper script `~/bin/whisper` banayein jo audio
+     file lekar Hindi text print kare, ya OpenAI Whisper chahiye toh
+     `~/voice-venv/bin/pip install openai-whisper` karke Settings me
+     Whisper Command `~/voice-venv/bin/whisper` aur Model `small` daalein
+     (pehli baar model download hoga, server par jagah rakhein).
+  3. Piper: GitHub `rhasspy/piper` releases se ARM64 binary lein, Hindi
+     voice model (`.onnx` + `.onnx.json`) download karke server par
+     rakhein, Settings me Piper Command aur model ka poora path daalein.
+  4. Settings save karke ek talk link khol kar test karein — page par
+     likha aayega server awaaz chal rahi hai ya browser wali.
+
 ## Correction — SMS aur Call wapas (15 December 2026)
 
 - User ne saaf kaha **"Hatana nhi hai"** — isliye SMS aur voice call screen

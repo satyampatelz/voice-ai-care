@@ -2,6 +2,46 @@
 
 Notable changes to Voice AI Care. Newest first.
 
+## Sab rakho, default WhatsApp + Free Link Call (15 December 2026)
+
+- User decision "sab rakho, default WhatsApp": all talk routes stay
+  (WhatsApp, Free Link Call, SMS, Normal Call). One simple Settings
+  control, **Default way to talk to patient** (WhatsApp default); patient
+  page shows the default first, other options remain visible. Existing
+  message-channel behaviour (WhatsApp main) is unchanged.
+- Free Link Call: doctor-only per-patient talk link `/talk/<token>`
+  (random token, only SHA-256 hash stored, 7-day expiry, regenerating
+  revokes the old link, explicit revoke, archived patient links die).
+  Public page shows hospital name + patient first name only, big Start
+  button, fixed questions per call type (Follow-up default; Medicine /
+  Report / Extra Test / Condition selectable) in patient language,
+  Hindi browser voice, SpeechRecognition (hi-IN) answers with typed
+  fallback and MediaRecorder mic capture. Answers save as a
+  **Free Link Call** call record; serious words create a red alert +
+  doctor notification with the existing 30-minute guard; activity log
+  written. Bad/expired/revoked token shows a clear page with no data
+  leak; talk endpoints are rate-limited. Patient page: Copy Talk Link +
+  Send Talk Link on WhatsApp (existing WhatsApp path, Simulated honestly
+  without keys; MSG91 template route returns a clear error with the
+  link to copy). This is a browser mic voice call page, **not** a
+  WhatsApp-internal call.
+- Optional Whisper (STT) + Piper (TTS) server hooks:
+  `/api/talk/transcribe` and `/api/talk/speak` (token auth, size caps)
+  run only when a Whisper/Piper command + model are configured in
+  Settings or env (`VAC_WHISPER_CMD` etc.); only known Whisper/Piper
+  executables run, never a shell. Not installed = clear 501 and the talk
+  page falls back to browser voice/recognition. No models or pip deps
+  are bundled; README has Oracle install steps.
+- Scheduler: when the default talk channel is Free Link Call, follow-up
+  reminders (day-before 19:00 + same-day 08:00, unchanged) include a
+  fresh talk link on free-form channels when Public URL is set; MSG91
+  template route keeps template variables (link cannot go there).
+- Tests: unit 71/71 (token hash/expiry, question selection, channel
+  default, voice-hook honesty); integration 38/38 on a temp copy
+  (generate/open/submit serious+normal, bad/expired/revoked token,
+  cross-tenant blocked, staff 403, default save/read, scheduler link,
+  homepage/dashboard); JS node --check pass; load homepage 300/300.
+
 ## Correction — SMS aur Call wapas, WhatsApp main (15 December 2026)
 
 - User correction "Hatana nhi hai": SMS and voice call are back on screen
