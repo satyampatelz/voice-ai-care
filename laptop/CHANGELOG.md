@@ -2,6 +2,32 @@
 
 Notable changes to Voice AI Care. Newest first.
 
+## Patient jawab + visit history (15 December 2026)
+
+- Inbound Twilio webhook (`POST /webhook/twilio`) for patient SMS/WhatsApp
+  replies with signature validation (HMAC-SHA1), hospital matched by the
+  To number, patient matched by mobile inside that hospital only.
+  Serious replies create a red alert + doctor notification through the
+  same common reply handler as the simulator; repeat alerts within
+  30 minutes are recorded but the doctor notification is skipped.
+  STOP/band karo stops messages, START resumes them, with a TwiML
+  confirmation back to the patient. Settings shows the webhook URL.
+- Real Twilio calls now listen: Gather (speech/DTMF, hi-IN) after every
+  question, per-call answer token (hash stored), serious answer ends the
+  call with an alert + doctor notification, empty answer repeats the
+  question once, and the status callback saves CallStatus + duration.
+  No-token TwiML still serves only the fixed script.
+- Visit history: new `visits` table (old outcomes backfilled once,
+  idempotent); every Aaya/Nahi aaya is a new visit record, optional
+  next-follow-up days reschedule the follow-up message, archived
+  patients cannot be marked, Nahi aaya + 0 stays in the overdue list.
+  Monthly report counts visits; due = visits this month + pending due
+  this month, so marking Aaya never drops the month's due count.
+  Patient History tab lists visits; CSV adds Total Visits + Last Visit.
+- Tests: 41 unit tests (signature, STOP/START, monthly definition);
+  integration 50/50 and load 300/300 homepage + 200/200 dashboard in
+  the build report.
+
 ## Clinic fayda update (15 December 2026)
 
 - Doctor red-alert notification to the hospital mobile on the chosen

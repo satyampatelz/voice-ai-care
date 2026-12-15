@@ -14,6 +14,35 @@
 [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md) ·
 [Deployment & backup](docs/DEPLOYMENT_AND_BACKUP.md)
 
+## Patient jawab + visit history update (15 December 2026)
+
+- **Patient ke jawab ka asli rasta (webhook)** — patient SMS/WhatsApp par jawab
+  de toh wo system me aata hai. Setup: Twilio console me apne number ki
+  **Messaging webhook** me Settings page par dikh raha webhook URL daalein
+  (jaise `https://voiceaicare.duckdns.org/webhook/twilio`), method **HTTP POST**
+  rakhein. Har request ki Twilio signature check hoti hai — galat signature
+  par kuch save nahi hota. Serious jawab par red alert + doctor ko
+  notification; ek patient ke liye 30 minute me dusra alert aaye toh record
+  hota hai lekin doctor ko dobara notification nahi jata
+  ("Skipped (recent alert)").
+- **STOP / START** — patient `STOP` ya `band karo` bheje toh uske messages band
+  aur scheduled ruk jate hain; `START` bheje toh dobara shuru. Confirmation
+  jawab patient ko wapas jata hai.
+- **Real call me jawab sunna** — Real Call ab sirf bolti nahi: har sawaal ke
+  baad patient ka jawab sunti hai (speech/DTMF). Serious jawab par
+  "Doctor ko bata dete hain" bolke alert + doctor notification; jawab na mile
+  toh ek baar sawaal dohrati hai. Call ka status (completed / no-answer /
+  busy / failed) aur duration call log me dikhta hai. Iske liye bhi paid
+  Twilio account + number chahiye; bina keys ke browser test hi chalega.
+- **Visit history** — Aaya / Nahi aaya har baar ek alag visit record banta
+  hai, purana kabhi mit-ta nahi. Mark karte time agla follow-up kitne din
+  baad hai ye poochha jata hai; date set hote hi follow-up message apne aap
+  schedule ho jata hai. Patient ke History tab me saari visits dikhti hain.
+  Monthly report ab visits se ginti hai: aaya/nahi = is mahine ke visit
+  record; due = is mahine hue visit + is mahine due pending follow-up, isliye
+  Aaya mark karke date aage badhane par due ghata nahi. Excel/CSV me
+  **Total Visits** aur **Last Visit** column bhi aata hai.
+
 ## Clinic fayda update (December 2026)
 
 - **Doctor ko red-alert notification** — patient reply/call me serious baat aaye toh
