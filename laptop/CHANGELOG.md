@@ -2,6 +2,34 @@
 
 Notable changes to Voice AI Care. Newest first.
 
+## WhatsApp-only + patient import + reminder time (15 December 2026)
+
+- User decision: for now only WhatsApp messages — SMS and voice call are
+  removed from the UI (Settings sections, Calls nav, patient Call buttons);
+  backend code stays dormant so it can return later. Send Message is now
+  Send WhatsApp; forgot-password OTP goes on WhatsApp.
+- WhatsApp provider choice in Settings: MSG91 (Auth Key, Integrated Number,
+  Template Language hi/en, Template Name per type incl. Doctor Alert + OTP;
+  Flow-style bulk template API, body_1/2/3 variable mapping, pure payload
+  function) or Twilio (SID/token/From + optional Content Template SID per
+  type; without it a plain message inside the 24-hour window). Custom
+  messages on MSG91 fail with a clear error, never a fake Sent.
+- Delivery status webhook for Twilio (signature-validated, hospital matched
+  by the clinic number, other clinics' messages untouched), Retry button for
+  failed real WhatsApp, provider checklist with price guidance (MSG91
+  ~Rs 500/month/number + Meta utility ~Rs 0.115; Twilio Meta + $0.005), and a
+  monthly cost estimate from the per-WhatsApp rate (labelled estimate; clear
+  note when no rate is filled). MSG91 delivery reports stay in the MSG91
+  panel; status here is Sent (Real WhatsApp).
+- Follow-up reminders now go one day before at 7 PM and on the day at 8 AM
+  (same-day follow-up with >2 hours left: one reminder 2 hours before; past
+  follow-up: none), with duplicate-scheduled protection.
+- Patient import (doctor-only): template CSV download, preview dry-run
+  (ready / duplicate-skip / row errors with reasons, nothing saved), confirm
+  to import; consent per row or panel tick, duplicate skip (same mobile +
+  name or mobile+age+gender), Hindi names, +91 mobiles, semicolon medicine
+  times, max 1000 rows / 2 MB, auto reminders scheduled, activity log entry.
+
 ## Patient jawab + visit history (15 December 2026)
 
 - Inbound Twilio webhook (`POST /webhook/twilio`) for patient SMS/WhatsApp

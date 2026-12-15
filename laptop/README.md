@@ -5,18 +5,58 @@
 - https://130-210-38-251.sslip.io
 
 > **Honest status:** there are no demo logins and no sample patients — each
-> hospital creates its own account and adds its own data. Real SMS,
-> WhatsApp and phone calls need a paid provider (such as Twilio/Exotel);
-> without provider keys, messages and calls are clearly marked
-> **Simulated** / Browser Test and nothing is actually sent.
+> hospital creates its own account and adds its own data. Abhi ke liye
+> sirf **WhatsApp message** rakha gaya hai (SMS aur voice call UI me nahi
+> hain; backend code andar rakha hai taaki baad me wapas la sakein). Real
+> WhatsApp ke liye paid provider (MSG91 ya Twilio) chahiye; bina provider
+> keys ke messages clearly **Simulated** dikhte hain, kuch asal me nahi jata.
 
 **More docs:** [Security](SECURITY.md) ·
 [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md) ·
 [Deployment & backup](docs/DEPLOYMENT_AND_BACKUP.md)
 
+## WhatsApp-only + import + reminder time (15 December 2026)
+
+- **Sirf WhatsApp** — Settings me WhatsApp provider chunein: **MSG91** ya
+  **Twilio**. MSG91: Auth Key, Integrated WhatsApp Number, Template Language
+  (hi/en) aur har type ka Template Name (Medicine, Follow-up, Report Ready,
+  Extra Test, Condition Check, Doctor Alert, OTP). Twilio: Account SID, Auth
+  Token, WhatsApp From Number aur har type ka Content Template SID (optional —
+  na ho toh aam message jayega, jo sirf patient ke aakhiri message ke
+  24 ghante ke andar chalega). Template variable hamesha: body_1 = patient ka
+  pehla naam (OTP me OTP code), body_2 = hospital ka naam, body_3 =
+  bimari/report/alert jaankari.
+- **Daam ka andaaz** — MSG91 WhatsApp lagbhag ₹500/mahina per number + Meta
+  utility lagbhag ₹0.115/message; Twilio WhatsApp me Meta charge ke upar
+  lagbhag $0.005/message. Settings me per-WhatsApp rate bharne par monthly
+  report me kharche ka **estimate (andaaz)** dikhta hai — asal bill provider
+  ka hoga. Rate na bhara ho toh saaf likha aata hai.
+- **Setup steps** — 1) MSG91 ya Twilio account banao. 2) WhatsApp Business
+  number jodo. 3) Har type ka template approve karwao, Template Name/SID
+  Settings me daalo. 4) Settings me dikh raha webhook URL Twilio console ki
+  Messaging webhook me daalo (HTTP POST) taaki patient ke jawab aur delivery
+  status yahan aayein. MSG91 ki delivery report MSG91 panel me dikhegi;
+  yahan status "Sent (Real WhatsApp)" tak rahega. 5) **Send Test WhatsApp**
+  se apne number par test karo.
+- **Custom message** — MSG91 template se nahi jata (saaf error aayega).
+  Twilio par 24-ghante window ke andar aam message try hoga. Nakli Sent kabhi
+  nahi dikhta; fail hue real WhatsApp par Messages log me **Retry** button hai.
+- **Forgot password OTP WhatsApp par** jata hai (utility template ho toh usse,
+  warna Twilio par aam message try hota hai). OTP screen par kabhi nahi dikhta.
+- **Follow-up reminder sahi time par** — ek din pehle shaam 7 baje aur
+  follow-up wale din subah 8 baje WhatsApp jayega. Follow-up aaj hi ho aur
+  2 ghante se zyada baki ho toh ek reminder 2 ghante pehle. Beeta hua
+  follow-up par koi reminder nahi.
+- **Purane patient import** — Patients page par **Import Patients**: template
+  CSV download karke bharein (Name, Age, Gender zaroori; Medicine Times
+  `09:00;21:00` aise), file chunein, pehle **preview** dikhega (kitne sahi,
+  kitne duplicate skip, kaun si row galat aur kyun — kuch save nahi hota),
+  confirm karne par hi asal import hota hai. Consent row me Yes ho ya panel
+  me tick karein, warna wo row import nahi hogi. Ek baar me max 1000 patient.
+
 ## Patient jawab + visit history update (15 December 2026)
 
-- **Patient ke jawab ka asli rasta (webhook)** — patient SMS/WhatsApp par jawab
+- **Patient ke jawab ka asli rasta (webhook)** — patient WhatsApp par jawab
   de toh wo system me aata hai. Setup: Twilio console me apne number ki
   **Messaging webhook** me Settings page par dikh raha webhook URL daalein
   (jaise `https://voiceaicare.duckdns.org/webhook/twilio`), method **HTTP POST**
@@ -74,13 +114,8 @@
 - **Light theme, global search, print, skeleton** — sun/moon toggle (default dark
   pehle jaisa), top-bar patient search (Ctrl+K ya `/`), Print Today's List /
   Print Summary, dashboard numbers par shimmer loading.
-- **WhatsApp + Real Call code-ready** — Settings me Message Channel SMS/WhatsApp
-  aur WhatsApp From number; keys hon toh asal WhatsApp jata hai, warna Simulated.
-  Calls page ka **Real Call** button Twilio Calls API se asal call shuru karta hai
-  (fixed script, patient data TwiML me nahi). Iske liye aapko khud lena padega:
-  paid Twilio account + number, India SMS/WhatsApp ke liye DLT registration aur
-  approved template, WhatsApp sender approval. Bina inke sab Simulated/Browser
-  Test hi rahega — kuch nakli real nahi dikhaya jata.
+- **WhatsApp code-ready** — upar wale WhatsApp-only update me dekhein. SMS aur
+  voice call abhi UI me nahi hain (backend code andar rakha hai).
 
 ## Security and reliability update
 
@@ -92,9 +127,9 @@
 - **Private data stays private** — API responses are marked no-store and every response carries browser security headers.
 
 - **Safer passwords** — doctor and staff passwords are stored with PBKDF2 hashing. Older saved passwords are upgraded automatically after a successful login.
-- **Safer OTP** — forgot-password OTP is 6 digits, expires in 10 minutes, allows limited attempts, and is sent only by SMS to the hospital mobile when Twilio SMS is connected. OTP is never shown on screen.
+- **Safer OTP** — forgot-password OTP is 6 digits, expires in 10 minutes, allows limited attempts, and is sent only on WhatsApp to the hospital mobile when a WhatsApp provider is connected. OTP is never shown on screen.
 - **Staff permission lock** — staff can search patients, view/update patient details and upload test results. Messages, calls, alerts, settings, staff management, activity and backup controls are doctor-only on the server too.
-- **Automatic scheduled messages** — medicine reminders, follow-up messages and report-ready messages are processed in the background at their scheduled India time. Without SMS keys they are honestly marked Simulated.
+- **Automatic scheduled messages** — medicine reminders, follow-up messages and report-ready messages are processed in the background at their scheduled India time. Without WhatsApp provider keys they are honestly marked Simulated.
 - **Real report upload** — JPG, PNG, WebP and PDF report files up to 8 MB can be uploaded and opened later from Test Results.
 - **Daily backup** — database and uploaded report files are backed up automatically every day; the latest 14 daily backups are kept. Doctor can also create a backup from Settings.
 
@@ -148,7 +183,7 @@ This app starts **completely clean**: no demo hospital, no sample patients. You 
 1. Start the app (steps below) and open it in your browser.
 2. The login screen shows **Doctor Login (left) and Staff Login (right)** side by side. First time, use the **Create Account** section centered in the middle below them (the "New hospital? Create account below" hint under Doctor Login scrolls to it). Fill: Hospital/Clinic Name, Address, your own Unique Hospital ID (small letters, e.g. `myclinic`), Mobile, Email, and a password. **Doctor password rule:** at least **2 capital letters, 2 small letters, 2 numbers and 2 special characters (like @ # $)** — the app tells you exactly what is missing if the password is weak. (This rule is for the doctor password only; staff passwords just need 4+ characters.)
 3. Login as Doctor with your Hospital ID + password. The dashboard starts empty — use **Add New Patient** to add your first real patient.
-4. Add staff from the **Staff** page: Staff Name, **Staff ID** (you choose it, small letters/numbers, e.g. `sunita01`), **Password** (you set it), Mobile (optional, contact only), and Role. Role dropdown has Doctor, Nurse, Receptionist, Pharmacist, Lab Technician, Compounder, Ward Boy, Manager — or choose **Other** and type any custom role (e.g. "X-Ray Technician"). **Staff login = Staff ID + password** (the ones you created — tell the staff member both). Staff passwords are stored hashed, never in plain text. From the Staff page you can turn any staff login ON/OFF and **Reset Password** for a staff member anytime. Doctor login is only Hospital ID + password (no OTP); the **Forgot Password?** link under Doctor Login resets the doctor password with an SMS OTP when Twilio SMS is connected.
+4. Add staff from the **Staff** page: Staff Name, **Staff ID** (you choose it, small letters/numbers, e.g. `sunita01`), **Password** (you set it), Mobile (optional, contact only), and Role. Role dropdown has Doctor, Nurse, Receptionist, Pharmacist, Lab Technician, Compounder, Ward Boy, Manager — or choose **Other** and type any custom role (e.g. "X-Ray Technician"). **Staff login = Staff ID + password** (the ones you created — tell the staff member both). Staff passwords are stored hashed, never in plain text. From the Staff page you can turn any staff login ON/OFF and **Reset Password** for a staff member anytime. Doctor login is only Hospital ID + password (no OTP); the **Forgot Password?** link under Doctor Login resets the doctor password with a WhatsApp OTP when a WhatsApp provider is connected.
 5. Forgot password: enter Gmail / mobile number (or Hospital ID) → Send OTP → enter the 6-digit OTP received on the hospital mobile → set a new password (same doctor password rule: 2 capital, 2 small, 2 numbers, 2 special characters). For safety, OTP is never shown on screen.
 
 **Reset everything:** stop the app, delete `voicecare.db`, `uploads/` and `backups/`, start again — back to a clean first run.
@@ -179,7 +214,7 @@ Honest note: Chrome's automatic install prompt needs a secure address (HTTPS or 
 
 - Windows 10/11 laptop
 - **Python 3.10 or newer only** — get it from https://www.python.org/downloads/ and tick **"Add Python to PATH"** while installing.
-- No pip installs. No internet needed at runtime (except real SMS/calls when provider keys are added).
+- No pip installs. No internet needed at runtime (except real WhatsApp when provider keys are added).
 - **For voice calls:** use **Google Chrome** and allow microphone permission. Speech (AI voice) works in most browsers; listening (mic answers) needs Chrome. Typing answers always works.
 
 ## AI Voice Recordings — listen first
@@ -207,14 +242,21 @@ The **final AI voice picked by you** (female, Hindi, slow and clear) is saved in
 
 > **Honest note:** this is a **Laptop Voice Call Test** — the call runs in your browser on your laptop. Real phone calls to patients' mobiles need a calling provider account (Twilio/Exotel, paid). Add the provider keys in **Settings → Real Phone Calls**; the keys are saved ready for the real-calling step.
 
-## Real SMS — how it works
+## Real WhatsApp — setup
 
-1. Create a **Twilio** account (paid, per-SMS cost) and get: Account SID, Auth Token, and a Twilio From number.
-2. In the app: **Settings → Real SMS**, fill the fields, **Save**.
-3. Use **Send Test SMS** with your own mobile number to confirm.
-4. After that, every message send really tries Twilio. The Message Log honestly shows **Sent (Real SMS)**, **Failed (Real SMS)** with the reason, or **Sent (Simulated)** when keys are not added. Nothing is ever faked.
-5. **WhatsApp:** Settings → Message Channel = WhatsApp + WhatsApp From number (Twilio WhatsApp sender). Log me **Sent (Real WhatsApp)** / **Failed (Real WhatsApp)** / **Sent (Simulated)** honestly dikhta hai. India me DLT/template aur WhatsApp sender approval aapko provider se lena padega.
-6. **Real Call:** Settings → Real Phone Calls me calling keys bharo, app ko public HTTPS link se kholo, Calls page par **Real Call** dabao. Twilio patient ko call karke fixed script bolega. Paid Twilio number/account zaroori hai.
+1. **MSG91 ya Twilio** account banao aur WhatsApp Business number jodo.
+2. Har message type ka **template approve** karwao (Medicine, Follow-up,
+   Report Ready, Extra Test, Condition Check, Doctor Alert, OTP). Template
+   variable: body_1 = patient pehla naam (OTP me code), body_2 = hospital
+   naam, body_3 = bimari/report jaankari.
+3. App me **Settings → WhatsApp Provider** me provider chuno, keys + Template
+   Name/SID bharo, **Save** karo. Provider Checklist wahi dikhegi ki kya
+   bhar gaya, kya baki hai.
+4. Twilio use kar rahe ho toh Settings me dikh raha **webhook URL** Twilio
+   console ki Messaging webhook me daalo (HTTP POST) — patient ke jawab aur
+   delivery status (Delivered/Failed) yahi se aayenge.
+5. **Send Test WhatsApp** se apne number par test karo. Log me honestly
+   **Sent/Delivered/Failed (Real WhatsApp)** ya **Sent (Simulated)** dikhega.
 
 ## Your data
 
