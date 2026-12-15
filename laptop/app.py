@@ -785,12 +785,33 @@ def try_twilio_whatsapp(settings, to_number, body, status_callback=None,
                 str(payload.get("sid") or ""))
     return (False, f"Twilio WhatsApp: {payload}", "")
 
+def message_channel(settings):
+    """Chuna hua channel: 'whatsapp' (default/main) ya 'sms'.
+    User ka faisla: SMS aur Call hatana nahi hai, WhatsApp main rahega."""
+    v = str((settings or {}).get("message_channel") or "").strip().lower()
+    return "sms" if v == "sms" else "whatsapp"
+
 def send_message(settings, to_number, body, msg_type="Custom",
                  var1="", var2="", var3="", status_callback=None,
                  force_channel=None):
-    """Abhi sirf WhatsApp jata hai (SMS/call band hai, backend code
-    andar rakha hai). Provider MSG91 ya Twilio, Settings se chuna hua.
+    """Chune hue channel se bhejo — default WhatsApp (main), SMS bhi
+    rakha hai. force_channel test/OTP/retry ke liye channel pakka karta hai.
     Returns dict: ok, detail, label, provider, provider_msg_id, simulated."""
+    channel = str(force_channel or "").strip().lower()
+    if channel not in ("sms", "whatsapp"):
+        channel = message_channel(settings)
+    if channel == "sms":
+        if sms_provider_name(settings) == "msg91":
+            ok, detail, msg_id = try_msg91_sms(
+                settings, to_number, msg_type, var1, var2, var3)
+            provider = "MSG91"
+        else:
+            ok, detail, msg_id = try_twilio_sms(
+                settings, to_number, body, status_callback)
+            provider = "Twilio"
+        return {"ok": ok, "detail": detail, "label": "Real SMS",
+                "provider": provider, "provider_msg_id": msg_id,
+                "simulated": (not ok and "simulated" in detail.lower())}
     if whatsapp_provider_name(settings) == "msg91":
         ok, detail, msg_id = try_msg91_whatsapp(
             settings, to_number, msg_type, var1, var2, var3)
@@ -996,8 +1017,10 @@ def monthly_report(conn, hid):
         _settings = get_settings(conn, hid)
     except Exception:
         _settings = {}
-    estimate = cost_estimate(0, whatsapp_attempted, 0, {
-        "whatsapp": _settings.get("rate_whatsapp")})
+    estimate = cost_estimate(sms_attempted, whatsapp_attempted, call_minutes, {
+        "sms": _settings.get("rate_sms"),
+        "whatsapp": _settings.get("rate_whatsapp"),
+        "call_minute": _settings.get("rate_call_minute")})
     return {
         "month": start[:7], "messages": msgs,
         # Follow-up paribhasha (doctor ko confuse na kare isliye saaf):
@@ -2173,9 +2196,14 @@ class Handler(BaseHTTPRequestHandler):
                                        "has_whatsapp_keys": bool(s.get("sms_sid") and s.get("sms_token") and s.get("whatsapp_from")),
                                        "has_call_keys": bool(s.get("call_sid") and s.get("call_token") and s.get("call_from")),
                                        "whatsapp_provider": whatsapp_provider_name(s),
+                                       "message_channel": message_channel(s),
+                                       "sms_provider": sms_provider_name(s),
                                        "has_msg91_keys": bool(s.get("msg91_auth_key") and s.get("msg91_whatsapp_number")),
+                                       "has_msg91_sms_keys": bool(s.get("msg91_auth_key") and s.get("msg91_sender_id")),
                                        "msg91_templates_filled": sum(1 for k in _tpl_keys if (s.get(k) or "").strip()),
                                        "msg91_templates_total": len(_tpl_keys),
+                                       "msg91_sms_templates_filled": sum(1 for k in MSG91_TEMPLATE_KEYS.values() if (s.get(k) or "").strip()),
+                                       "msg91_sms_templates_total": len(MSG91_TEMPLATE_KEYS),
                                        "webhook_url": self.public_base_url(s) + "/webhook/twilio",
                                        "backup": backup_status()})
             if path == "/api/staff":
@@ -2277,7 +2305,9 @@ class Handler(BaseHTTPRequestHandler):
                 h = find_hospital_for_forgot(conn, ident)
                 if h and h["mobile"]:
                     settings = get_settings(conn, h["id"])
-                    _provider_ready = (
+                    # OTP WhatsApp par main hai; WhatsApp setup na ho aur
+                    # SMS setup ho toh SMS se jayega.
+                    _wa_ready = (
                         (whatsapp_provider_name(settings) == "msg91"
                          and settings.get("msg91_auth_key")
                          and settings.get("msg91_whatsapp_number")
@@ -2285,7 +2315,15 @@ class Handler(BaseHTTPRequestHandler):
                         or (whatsapp_provider_name(settings) == "twilio"
                             and settings.get("sms_sid") and settings.get("sms_token")
                             and settings.get("whatsapp_from")))
-                    if _provider_ready:
+                    _sms_ready = (
+                        (sms_provider_name(settings) == "msg91"
+                         and settings.get("msg91_auth_key")
+                         and settings.get("msg91_sender_id")
+                         and settings.get("msg91_template_otp"))
+                        or (sms_provider_name(settings) == "twilio"
+                            and settings.get("sms_sid") and settings.get("sms_token")
+                            and settings.get("sms_from")))
+                    if _wa_ready or _sms_ready:
                         otp = make_otp(conn, "forgot", ident, h["id"])
                         r = send_message(
                             settings, h["mobile"],
@@ -2293,11 +2331,12 @@ class Handler(BaseHTTPRequestHandler):
                             f"OTP is valid for {OTP_MINUTES} minutes.",
                             msg_type="OTP", var1=otp, var2=h["name"],
                             var3=h["hospital_id"],
+                            force_channel="whatsapp" if _wa_ready else "sms",
                             status_callback=status_callback_url(
                                 settings, self.public_base_url(settings)))
                         if not r["ok"]:
                             conn.execute("UPDATE otps SET used=1 WHERE kind='forgot' AND hospital_pk=? AND used=0", (h["id"],)); conn.commit()
-                return self.send_json({"ok":True,"message":"If the account exists and WhatsApp is connected, an OTP has been sent on WhatsApp to the hospital mobile. It is valid for 10 minutes."})
+                return self.send_json({"ok":True,"message":"If the account exists and WhatsApp/SMS is connected, an OTP has been sent on WhatsApp/SMS to the hospital mobile. It is valid for 10 minutes."})
             if path == "/api/forgot/reset":
                 ident=(body.get("identifier") or "").strip().lower()
                 err = password_ok(body.get("new_password") or "")
@@ -2379,7 +2418,7 @@ class Handler(BaseHTTPRequestHandler):
                     "duplicates": duplicates, "errors": parsed["errors"]})
             if path == "/api/patients":
                 if sess["role"]!="Doctor": return self.send_json({"error":"Doctor only"},403)
-                if not body.get("consent"): return self.send_json({"error":"Please tick: Patient agreed to receive WhatsApp messages."},400)
+                if not body.get("consent"): return self.send_json({"error":"Please tick: Patient agreed to receive AI messages (WhatsApp/SMS)."},400)
                 clean, err = validate_patient(body)
                 if err: return self.send_json({"error":err},400)
                 name, age, gender = clean["name"], clean["age"], clean["gender"]
@@ -2565,11 +2604,17 @@ class Handler(BaseHTTPRequestHandler):
                 if not text: return self.send_json({"error":"Message text is required."},400)
                 if len(text) > 1000: return self.send_json({"error":"Message is too long (max 1000 characters)."},400)
                 settings = get_settings(conn, hid)
-                if whatsapp_provider_name(settings) == "msg91":
+                _chan = message_channel(settings)
+                if _chan == "whatsapp" and whatsapp_provider_name(settings) == "msg91":
                     if mtype == "Custom" or text != template_text:
                         return self.send_json({"error":"Custom message MSG91 WhatsApp template se nahi ja sakta. "
-                            "Template wala type bina badle bhejein, ya Settings me Twilio WhatsApp chunein "
-                            "(24-ghante window me aam message jayega)."},400)
+                            "Template wala type bina badle bhejein, Settings me Twilio WhatsApp chunein "
+                            "(24-ghante window me aam message jayega), ya channel SMS kar dein."},400)
+                    text = template_text
+                if _chan == "sms" and sms_provider_name(settings) == "msg91":
+                    if mtype == "Custom" or text != template_text:
+                        return self.send_json({"error":"Custom message MSG91 SMS template se nahi ja sakta. "
+                            "Template wala type bina badle bhejein, ya Settings me Twilio SMS chunein."},400)
                     text = template_text
                 r = send_message(settings, p["mobile"], text, msg_type=mtype,
                                  var1=first_name(p["name"]), var2=_hname,
@@ -2610,11 +2655,15 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send_json({"error":"Patient archived hai, messages OFF hain, "
                         "ya consent nahi hai — retry nahi bheja gaya."},400)
                 settings = get_settings(conn, hid)
-                _channel = "whatsapp"
-                if whatsapp_provider_name(settings) == "msg91" \
+                _channel = "sms" if "(Real SMS)" in (msg["status"] or "") else "whatsapp"
+                if _channel == "whatsapp" and whatsapp_provider_name(settings) == "msg91" \
                         and msg["type"] == "Custom":
                     return self.send_json({"error":"Custom message MSG91 WhatsApp template se nahi ja sakta. "
                         "Retry ke liye Settings me Twilio WhatsApp chunein."},400)
+                if _channel == "sms" and sms_provider_name(settings) == "msg91" \
+                        and msg["type"] == "Custom":
+                    return self.send_json({"error":"Custom message MSG91 SMS template se nahi ja sakta. "
+                        "Retry ke liye Settings me Twilio SMS chunein."},400)
                 _h = conn.execute("SELECT name FROM hospitals WHERE id=?", (hid,)).fetchone()
                 r = send_message(settings, p["mobile"], msg["body"],
                                  msg_type=msg["type"], force_channel=_channel,
@@ -2763,7 +2812,7 @@ class Handler(BaseHTTPRequestHandler):
                 r = send_message(s, to, "Voice AI Care test WhatsApp from your hospital app.",
                                  msg_type="Condition Check", var1="Test",
                                  var2=_h["name"] if _h else "Your Hospital",
-                                 var3="Test WhatsApp",
+                                 var3="Test WhatsApp", force_channel="whatsapp",
                                  status_callback=status_callback_url(
                                      s, self.public_base_url(s)))
                 detail = r["detail"]
@@ -3518,7 +3567,7 @@ body.light.inapp .sidetoggle{background:#fff;color:#6D28D9}
       <p class="muted small" id="newHospitalHint" style="margin-top:8px">New hospital? <a href="#" onclick="showAuth('register');return false" style="color:#C084FC;font-weight:650">Create account below</a></p>
     </div>
     <div id="authForgot" class="hidden">
-      <p class="muted small" style="margin:0 0 10px">Enter your Gmail, mobile number or Hospital ID. If WhatsApp is connected, a 6-digit OTP will be sent on WhatsApp to the hospital mobile.</p>
+      <p class="muted small" style="margin:0 0 10px">Enter your Gmail, mobile number or Hospital ID. If WhatsApp/SMS is connected, a 6-digit OTP will be sent on WhatsApp/SMS to the hospital mobile.</p>
       <label>Gmail / Mobile Number (or Hospital ID)</label><input id="f_id">
       <button class="btn alt" onclick="forgotReq()">Send OTP</button>
       <div class="ok" id="forgotOtpMsg"></div>
@@ -3596,8 +3645,8 @@ body.light.inapp .sidetoggle{background:#fff;color:#6D28D9}
   </div>
   <!-- DASHBOARD -->
   <section id="page-dashboard" class="page">
-    <div class="hero-card silk"><span class="eyebrow violet" style="position:relative;z-index:1">Dashboard · Today</span><div class="hero-namewrap"><div class="hosp-mono" aria-hidden="true"><img id="hospLogo" class="hosp-logo hidden" alt="Hospital logo"><span id="hospMonoTxt">H</span></div><h3 id="hospName">Hospital</h3></div><div class="hero-rule"></div><div class="hero-chips" id="hospChips"></div><p class="small hero-tag" style="opacity:.9">Today at a glance — WhatsApp messages, follow-ups and alerts.</p></div>
-    <div class="marquee"><div class="marquee-track">Medicine Reminders &nbsp;·&nbsp; Follow-up Care &nbsp;·&nbsp; Report Alerts &nbsp;·&nbsp; WhatsApp Reminders &nbsp;·&nbsp; Red Alerts Only When Needed &nbsp;·&nbsp; Medicine Reminders &nbsp;·&nbsp; Follow-up Care &nbsp;·&nbsp; Report Alerts &nbsp;·&nbsp; WhatsApp Reminders &nbsp;·&nbsp; Red Alerts Only When Needed &nbsp;·&nbsp;</div></div>
+    <div class="hero-card silk"><span class="eyebrow violet" style="position:relative;z-index:1">Dashboard · Today</span><div class="hero-namewrap"><div class="hosp-mono" aria-hidden="true"><img id="hospLogo" class="hosp-logo hidden" alt="Hospital logo"><span id="hospMonoTxt">H</span></div><h3 id="hospName">Hospital</h3></div><div class="hero-rule"></div><div class="hero-chips" id="hospChips"></div><p class="small hero-tag" style="opacity:.9">Today at a glance — WhatsApp/SMS messages, follow-ups and alerts.</p></div>
+    <div class="marquee"><div class="marquee-track">Medicine Reminders &nbsp;·&nbsp; Follow-up Care &nbsp;·&nbsp; Report Alerts &nbsp;·&nbsp; WhatsApp/SMS Reminders &nbsp;·&nbsp; Red Alerts Only When Needed &nbsp;·&nbsp; Medicine Reminders &nbsp;·&nbsp; Follow-up Care &nbsp;·&nbsp; Report Alerts &nbsp;·&nbsp; WhatsApp/SMS Reminders &nbsp;·&nbsp; Red Alerts Only When Needed &nbsp;·&nbsp;</div></div>
     <div class="grid g6" style="margin-top:18px;grid-template-columns:repeat(5,minmax(0,1fr))">
       <div class="stat s-teal clickable" title="Open Patients" onclick="showPage('patients')"><i class="stat-num">01</i><b id="stPatients">0</b><span>Total Patients</span></div>
       <div class="stat s-blue clickable" title="Open Messages" onclick="showPage('messages')"><i class="stat-num">02</i><b id="stMsg">0</b><span>Messages Today</span></div>
@@ -3616,7 +3665,7 @@ body.light.inapp .sidetoggle{background:#fff;color:#6D28D9}
       <p class="muted small">Follow-up aaya / nahi aaya is mahine ke visit record se gina jata hai — har mark ek alag visit hai, purana mit-ta nahi. Due = is mahine hue visit + is mahine due pending follow-up. Simulated messages alag dikhte hain — real nahi gine jate.</p>
       <a class="btn small alt" href="/api/export/patients.csv">Download Patients (Excel/CSV)</a>
     </div>
-    <div class="glass card"><span class="eyebrow">Today's List</span><h3>WhatsApp Going Today</h3><div class="timeline" id="todayMsgs">—</div></div>
+    <div class="glass card"><span class="eyebrow">Today's List</span><h3>Messages Going Today</h3><div class="timeline" id="todayMsgs">—</div></div>
     <div class="grid g2">
       <div class="glass card"><span class="eyebrow">Needs Attention</span><h3>Recent Red Alerts</h3><div id="alertList">No alerts.</div><button class="btn small alt" onclick="showPage('alerts')">Open Alerts Page</button></div>
       <div class="glass card"><span class="eyebrow">This Week</span><h3>Messages — Last 7 Days</h3><canvas class="chart" id="chartCanvas" width="640" height="220"></canvas><p class="muted small">How many messages were created each day.</p></div>
@@ -3705,18 +3754,18 @@ body.light.inapp .sidetoggle{background:#fff;color:#6D28D9}
 
   <!-- MESSAGES -->
   <section id="page-messages" class="page hidden">
-    <div class="pagehead"><div><span class="eyebrow">WhatsApp</span><h2>WhatsApp Messages</h2><p>Compose a WhatsApp message, see the full log. Real WhatsApp only when provider (MSG91/Twilio) keys are added in Settings — otherwise clearly Simulated.</p></div></div>
+    <div class="pagehead"><div><span class="eyebrow">Messages</span><h2>Messages</h2><p>WhatsApp is the main channel (default); SMS is also available — channel Settings se chunein. Real message only when provider keys are added in Settings — otherwise clearly Simulated.</p></div></div>
     <div class="glass card"><h3>Compose Message</h3>
       <div class="fgrid">
         <div><label>Patient</label><select id="m_patient"></select></div>
         <div><label>Type</label><select id="m_type" onchange="previewMsg()"><option>Medicine Reminder</option><option>Follow-up</option><option>Report Ready</option><option>Extra Test</option><option>Condition Check</option><option>Custom</option></select></div>
       </div>
       <label>Message Text (preview — edit if you like)</label><textarea id="m_body" rows="3"></textarea>
-      <button class="btn" onclick="composeSend()">Send WhatsApp</button>
+      <button class="btn" onclick="composeSend()">Send Message</button>
       <div class="ok" id="mOk"></div><div class="err" id="mErr"></div>
     </div>
     <div class="glass card"><h3>Message Log</h3>
-      <label>Filter by status</label><select id="m_filter" onchange="loadMsgs()"><option value="">All</option><option>Scheduled</option><option>Sent (Simulated)</option><option>Sent (Real WhatsApp)</option><option>Delivered (Real WhatsApp)</option><option>Failed (Real WhatsApp)</option><option>Stopped</option></select>
+      <label>Filter by status</label><select id="m_filter" onchange="loadMsgs()"><option value="">All</option><option>Scheduled</option><option>Sent (Simulated)</option><option>Sent (Real WhatsApp)</option><option>Delivered (Real WhatsApp)</option><option>Failed (Real WhatsApp)</option><option>Sent (Real SMS)</option><option>Delivered (Real SMS)</option><option>Failed (Real SMS)</option><option>Stopped</option></select>
       <div style="overflow-x:auto"><table><thead><tr><th>Status</th><th>Patient</th><th>Type</th><th>Message</th><th>When</th><th>Action</th></tr></thead><tbody id="msgLog"></tbody></table></div>
     </div>
   </section>
@@ -3776,7 +3825,7 @@ body.light.inapp .sidetoggle{background:#fff;color:#6D28D9}
 
   <!-- SETTINGS -->
   <section id="page-settings" class="page hidden">
-    <div class="pagehead"><div><span class="eyebrow">Settings</span><h2>Settings</h2><p>WhatsApp provider keys. Without keys, everything stays clearly Simulated.</p></div></div>
+    <div class="pagehead"><div><span class="eyebrow">Settings</span><h2>Settings</h2><p>WhatsApp is the main channel; SMS and voice call are also here. Without provider keys, everything stays clearly Simulated.</p></div></div>
     <div class="glass card"><h3>Hospital Profile</h3>
       <div class="fgrid">
         <div><label>Hospital / Clinic Name</label><input id="prof_name"></div>
@@ -3794,13 +3843,15 @@ body.light.inapp .sidetoggle{background:#fff;color:#6D28D9}
       <button class="btn alt" onclick="removeLogo()">Remove Logo</button>
       <div class="ok" id="logoOk"></div><div class="err" id="logoErr"></div>
     </div>
-    <div class="glass card"><h3>Provider Checklist — WhatsApp</h3>
+    <div class="glass card"><h3>Provider Checklist</h3>
       <div id="providerChecklist" class="muted small">Checklist loading…</div>
-      <p class="muted small"><b>Daam ka andaaz:</b> MSG91 WhatsApp lagbhag <b>₹500/mahina per number + Meta utility lagbhag ₹0.115/message</b>. Twilio WhatsApp me Meta charge ke upar lagbhag <b>$0.005/message</b> lagta hai.</p>
-      <p class="muted small"><b>Steps:</b> 1) Provider account banao (MSG91 ya Twilio). 2) WhatsApp Business number jodo. 3) Har message type ka template approve karwao aur Template Name/SID neeche daalo. 4) Webhook URL provider console me daalo taaki patient ke jawab aur delivery status yahan aayein.</p>
+      <p class="muted small"><b>Salah:</b> WhatsApp main rakho — sabse sasta aur patient wahi padhta hai. SMS aur Call bhi rakhe hain, hataye nahi hain.</p>
+      <p class="muted small"><b>Daam ka andaaz:</b> MSG91 WhatsApp lagbhag <b>₹500/mahina per number + Meta utility lagbhag ₹0.115/message</b>; Twilio WhatsApp me Meta charge ke upar lagbhag <b>$0.005/message</b>. SMS me MSG91 lagbhag <b>₹0.16–0.25/message</b> hai (DLT registration alag, lagbhag ₹5,900/saal), jabki Twilio India SMS lagbhag <b>₹7.8/message</b> padta hai — SMS chahiye toh MSG91 salah hai. Real Call ke liye alag Twilio calling keys + paid number lagega.</p>
+      <p class="muted small"><b>Steps:</b> 1) Provider account banao (MSG91 ya Twilio). 2) WhatsApp Business number jodo, har type ka template approve karwao, Template Name/SID neeche daalo. 3) SMS chahiye toh DLT registration + sender ID + template ID SMS section me daalo. 4) Call chahiye toh Calling section me keys daalo. 5) Webhook URL Twilio console me daalo taaki patient ke jawab aur delivery status yahan aayein.</p>
     </div>
-    <div class="glass card"><h3>WhatsApp Provider</h3>
+    <div class="glass card"><h3>WhatsApp Provider (Main)</h3>
       <div class="fgrid">
+        <div><label>Message Channel (default WhatsApp)</label><select id="set_message_channel"><option value="whatsapp">WhatsApp (main)</option><option value="sms">SMS</option></select></div>
         <div><label>WhatsApp Provider</label><select id="set_whatsapp_provider"><option value="msg91">MSG91</option><option value="twilio">Twilio</option></select></div>
         <div><label>Per WhatsApp rate ₹ (estimate ke liye, optional)</label><input id="set_rate_whatsapp" placeholder="0.115"></div>
         <div><label>Public URL (optional, jaise https://voiceaicare.duckdns.org)</label><input id="set_call_public_url" placeholder="https://voiceaicare.duckdns.org"></div>
@@ -3832,15 +3883,56 @@ body.light.inapp .sidetoggle{background:#fff;color:#6D28D9}
         <div><label>Content Template SID — OTP (optional)</label><input id="set_twilio_content_otp"></div>
       </div>
       <p class="muted small">Template variable: body_1 = patient ka pehla naam (OTP me OTP code), body_2 = hospital ka naam, body_3 = bimari/report/alert jaankari. Twilio par Content Template SID na ho toh aam message jayega, jo sirf patient ke aakhiri message ke 24 ghante ke andar chalega. MSG91 par custom message nahi jata — template wala type hi chalega.</p>
-      <button class="btn" onclick="saveSettings()">Save WhatsApp Settings</button>
-      <div class="fgrid" style="margin-top:10px"><div><label>Test WhatsApp — send to mobile</label><input id="test_sms_to" placeholder="98xxxxxxxx"></div></div>
+      <button class="btn" onclick="saveSettings()">Save Settings</button>
+      <div class="fgrid" style="margin-top:10px"><div><label>Test WhatsApp — send to mobile</label><input id="test_wa_to" placeholder="98xxxxxxxx"></div></div>
       <button class="btn alt" onclick="testWhatsapp()">Send Test WhatsApp</button>
       <div class="ok" id="smsOk"></div><div class="err" id="smsErr"></div>
       <p class="muted small">Keys save hone par chune hue provider se asal WhatsApp jayega aur log me Sent/Delivered/Failed (Real WhatsApp) dikhega. Bina keys ke log honestly Sent (Simulated) kahega. MSG91 ki delivery report MSG91 panel me dikhegi.</p>
       <h4>Patient Reply Webhook (Twilio)</h4>
-      <p class="muted small">Patient ke WhatsApp jawab yahin aayenge. Twilio console me apne number ki <b>Messaging webhook</b> me ye URL daalein, method <b>HTTP POST</b> rakhein:</p>
+      <p class="muted small">Patient ke WhatsApp/SMS jawab yahin aayenge. Twilio console me apne number ki <b>Messaging webhook</b> me ye URL daalein, method <b>HTTP POST</b> rakhein:</p>
       <p><b id="webhookUrl">—</b></p>
-      <p class="muted small">Jawab serious ho toh red alert + doctor ko WhatsApp notification jayega. Patient STOP bheje toh messages band, START bheje toh dobara shuru.</p>
+      <p class="muted small">Jawab serious ho toh red alert + doctor ko chune hue channel (WhatsApp/SMS) par notification jayega. Patient STOP bheje toh messages band, START bheje toh dobara shuru.</p>
+    </div>
+    <div class="glass card"><h3>SMS Provider</h3>
+      <p class="muted small">SMS bhi rakha hai — channel upar se SMS chunne par messages SMS se jayenge. India clinic ke liye MSG91 salah hai (lagbhag ₹0.16–0.25/SMS, DLT registration alag lagbhag ₹5,900/saal); Twilio India SMS lagbhag ₹7.8/SMS padta hai.</p>
+      <div class="fgrid">
+        <div><label>SMS Provider</label><select id="set_sms_provider"><option value="msg91">MSG91</option><option value="twilio">Twilio</option></select></div>
+        <div><label>Per SMS rate ₹ (estimate ke liye, optional)</label><input id="set_rate_sms" placeholder="0.25"></div>
+      </div>
+      <h4>MSG91 SMS</h4>
+      <p class="muted small">Auth Key upar WhatsApp section wala hi lagega (ek hi MSG91 account). Template variable: var1 = patient pehla naam (OTP me code), var2 = hospital naam, var3 = bimari/report/alert jaankari. Custom message MSG91 template se nahi jata.</p>
+      <div class="fgrid">
+        <div><label>Sender ID (6 akshar DLT header)</label><input id="set_msg91_sender_id" placeholder="SEVAHS"></div>
+        <div><label>Template ID — Medicine Reminder</label><input id="set_msg91_template_medicine"></div>
+        <div><label>Template ID — Follow-up</label><input id="set_msg91_template_followup"></div>
+        <div><label>Template ID — Report Ready</label><input id="set_msg91_template_report"></div>
+        <div><label>Template ID — Extra Test</label><input id="set_msg91_template_extra_test"></div>
+        <div><label>Template ID — Condition Check</label><input id="set_msg91_template_condition"></div>
+        <div><label>Template ID — Doctor Alert</label><input id="set_msg91_template_alert"></div>
+        <div><label>Template ID — OTP (forgot password)</label><input id="set_msg91_template_otp"></div>
+      </div>
+      <h4>Twilio SMS</h4>
+      <p class="muted small">Account SID + Auth Token upar Twilio WhatsApp section wale hi lagenge (ek hi Twilio account).</p>
+      <div class="fgrid">
+        <div><label>SMS From Number</label><input id="set_sms_from" placeholder="+1xxxxxxxxxx"></div>
+      </div>
+      <button class="btn" onclick="saveSettings()">Save Settings</button>
+      <div class="fgrid" style="margin-top:10px"><div><label>Test SMS — send to mobile</label><input id="test_sms_to" placeholder="98xxxxxxxx"></div></div>
+      <button class="btn alt" onclick="testSms()">Send Test SMS</button>
+      <p class="muted small">Bina keys/template ke test honestly Simulated kahega — nakli Sent nahi dikhega.</p>
+    </div>
+    <div class="glass card"><h3>Real Phone Calls</h3>
+      <p class="muted small">Voice call bhi rakha hai. Real call ke liye paid Twilio account + number chahiye aur app public HTTPS link se khula hona chahiye. Bina keys ke browser voice-call test chalta rahega, nakli call nahi dikhega.</p>
+      <div class="fgrid">
+        <div><label>Calling Provider</label><input id="set_call_provider" placeholder="Twilio"></div>
+        <div><label>Account SID / API Key</label><input id="set_call_sid"></div>
+        <div><label>Auth Token</label><input id="set_call_token" type="password" placeholder="••••••••"></div>
+        <div><label>From Number (caller number)</label><input id="set_call_from" placeholder="+91xxxxxxxxxx"></div>
+        <div><label>Per call minute rate ₹ (estimate ke liye, optional)</label><input id="set_rate_call_minute" placeholder="2"></div>
+      </div>
+      <button class="btn" onclick="saveSettings()">Save Settings</button>
+      <button class="btn alt" onclick="testCall()">Test Calling Settings</button>
+      <div class="ok" id="callOk"></div><div class="err" id="callErr"></div>
     </div>
     <div class="glass card"><h3>Data Backup</h3>
       <p class="muted small" id="backupStatus">Backup status loading…</p>
@@ -3862,6 +3954,7 @@ const NAV=[
  ['dashboard','Dashboard','M3 12l9-9 9 9M5 10v10h5v-6h4v6h5V10'],
  ['patients','Patients','M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM23 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8'],
  ['messages','Messages','M21 11.5a8.4 8.4 0 0 1-9 8.4 8.5 8.5 0 0 1-3.8-.9L3 20l1-5.2a8.4 8.4 0 1 1 17-3.3z'],
+ ['calls','Calls','M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6A19.79 19.79 0 0 1 2.08 4.18 2 2 0 0 1 4.06 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z'],
  ['alerts','Alerts','M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0zM12 9v4M12 17h.01'],
  ['staff','Staff','M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM19 8v6M22 11h-6'],
  ['activity','Activity','M12 8v4l3 3M12 22a10 10 0 1 1 0-20 10 10 0 0 1 0 20z'],
@@ -4147,7 +4240,7 @@ function renderPatients(){
   let q=(($('searchBox')||{}).value||'').trim().toLowerCase();
   let staffMode=ME&&ME.role!=='Doctor';
   if(staffMode&&!q){box.innerHTML='<div class="empty"><b>Search Patient</b>Type a Patient ID, name or mobile number above — matching patients will appear here.<br><span class="muted">Example: typing "satyam" finds "Satyam Patel".</span></div>';return}
-  if(!PATIENTS.length){box.innerHTML=staffMode?'<div class="empty"><b>No patient matches your search</b>Try a Patient ID, name or mobile number.</div>':'<div class="empty"><b>No patients yet</b>Add your first patient to start WhatsApp reminders.<br><button class="btn small green" style="margin-top:12px" onclick="showPage(\'addpatient\')">+ Add New Patient</button></div>';return}
+  if(!PATIENTS.length){box.innerHTML=staffMode?'<div class="empty"><b>No patient matches your search</b>Try a Patient ID, name or mobile number.</div>':'<div class="empty"><b>No patients yet</b>Add your first patient to start WhatsApp/SMS reminders.<br><button class="btn small green" style="margin-top:12px" onclick="showPage(\'addpatient\')">+ Add New Patient</button></div>';return}
   // Partial search: every typed word must appear somewhere in ID + name + mobile + disease.
   let words=q.split(/\s+/).filter(Boolean);
   let list=words.length?PATIENTS.filter(p=>{let h=((p.patient_id||'')+' '+(p.name||'')+' '+(p.mobile||'')+' '+(p.disease||'')).toLowerCase();return words.every(w=>h.indexOf(w)>=0)}):PATIENTS;
@@ -4182,9 +4275,9 @@ function renderPatient(){
   let activeAlerts=CURPAT.alerts.filter(a=>!a.resolved).length;
   $('patHeader').innerHTML='<div class="rowflex"><div class="avatar" style="width:72px;height:72px;font-size:26px">'+initials(p.name)+'</div><div style="flex:1;min-width:220px"><span class="eyebrow">Patient</span><h2 class="serif" style="margin:0 0 8px;font-size:34px;line-height:1.15">'+esc(p.name)+'</h2><span class="pid-label">'+esc(p.patient_id)+'</span> <span class="badge grey">'+esc(p.disease||'—')+'</span> <span class="badge">'+esc(p.language)+'</span> <span class="badge '+(p.consent?'green':'amber')+'">'+(p.consent?'Consent: Yes':'Consent: Not recorded')+'</span>'+(p.messages_off?' <span class="badge red">Messages OFF</span>':'')+(p.archived?' <span class="badge amber">Archived</span>':'')+'<div class="muted small" style="margin-top:8px">Age '+p.age+' · '+esc(p.gender)+' · Mobile '+esc(p.mobile)+'<br>Follow-up: '+esc((p.followup_at||'—').replace('T',' '))+'</div></div></div>'
   +'<div class="qstats"><div class="qstat"><b style="color:var(--teal)">'+((p.medicine_times||[]).length)+'</b><span>Medicine Times / Day</span></div><div class="qstat"><b style="color:#93C5FD">'+sentCount+'</b><span>Messages Sent</span></div><div class="qstat"><b style="color:#C084FC">'+CURPAT.calls.length+'</b><span>Calls Done</span></div><div class="qstat"><b style="color:var(--red)">'+activeAlerts+'</b><span>Active Alerts</span></div></div>'
-  +'<div style="margin-top:18px">'+((ME&&ME.role!=='Doctor')?'':'<button class="btn" onclick="goSendMessage('+p.id+')">Send WhatsApp</button>')+'<button class="btn alt" onclick="CURTAB=\'edit\';renderPatient()">Edit</button><button class="btn alt" onclick="printPatient()">Print Summary</button>'+((ME&&ME.role!=='Doctor')?'':(p.messages_off?'<button class="btn green" onclick="resumeAll('+p.id+')">Resume Messages</button>':'<button class="btn red" onclick="stopAll('+p.id+')">Stop All Messages</button>')+(p.archived?'<button class="btn green" onclick="archivePatient('+p.id+',false)">Unarchive</button>':'<button class="btn alt" onclick="archivePatient('+p.id+',true)">Archive Patient</button>'))+'</div>'
+  +'<div style="margin-top:18px">'+((ME&&ME.role!=='Doctor')?'':'<button class="btn violet" onclick="startCallFor('+p.id+')">Call Patient</button><button class="btn green" onclick="realCall('+p.id+')">Real Call</button><button class="btn" onclick="goSendMessage('+p.id+')">Send WhatsApp</button>')+'<button class="btn alt" onclick="CURTAB=\'edit\';renderPatient()">Edit</button><button class="btn alt" onclick="printPatient()">Print Summary</button>'+((ME&&ME.role!=='Doctor')?'':(p.messages_off?'<button class="btn green" onclick="resumeAll('+p.id+')">Resume Messages</button>':'<button class="btn red" onclick="stopAll('+p.id+')">Stop All Messages</button>')+(p.archived?'<button class="btn green" onclick="archivePatient('+p.id+',false)">Unarchive</button>':'<button class="btn alt" onclick="archivePatient('+p.id+',true)">Archive Patient</button>'))+'</div>'
   +((ME&&ME.role!=='Doctor')?'':'<div style="margin-top:10px"><span class="muted small">Follow-up outcome: </span>'+(p.followup_outcome?'<span class="badge '+(p.followup_outcome==='Aaya'?'green':'amber')+'">'+esc(p.followup_outcome)+'</span> ':'')+'<button class="btn small green" onclick="markOutcome('+p.id+',\'Aaya\','+(p.followup_days||7)+')">Aaya</button><button class="btn small alt" onclick="markOutcome('+p.id+',\'Nahi aaya\','+(p.followup_days||7)+')">Nahi aaya</button></div>');
-  let tabs=(ME&&ME.role!=='Doctor')?[['overview','Overview'],['medicine','Medicine'],['reports','Test Results'],['history','History'],['edit','Edit']]:[['overview','Overview'],['medicine','Medicine'],['messages','WhatsApp'],['reports','Test Results'],['history','History'],['edit','Edit']]; if(!tabs.some(t=>t[0]===CURTAB))CURTAB='overview';
+  let tabs=(ME&&ME.role!=='Doctor')?[['overview','Overview'],['medicine','Medicine'],['reports','Test Results'],['history','History'],['edit','Edit']]:[['overview','Overview'],['medicine','Medicine'],['messages','Messages'],['calls','Calls'],['reports','Test Results'],['history','History'],['edit','Edit']]; if(!tabs.some(t=>t[0]===CURTAB))CURTAB='overview';
   $('patTabs').innerHTML=tabs.map(t=>'<div class="ptab '+(CURTAB===t[0]?'on':'')+'" onclick="CURTAB=\''+t[0]+'\';renderPatient()">'+t[1]+'</div>').join('');
   let b=$('patTabBody');
   if(CURTAB==='overview'){
@@ -4202,7 +4295,7 @@ function renderPatient(){
     let todaysReplies=CURPAT.summaries.filter(x=>String(x.created_at||'').slice(0,10)===todayStr);
     b.innerHTML='<div class="glass card"><span class="eyebrow">Medicine</span><h3>Medicine Schedule</h3><p class="muted">Time only — no medicine name, as designed. Up to 3 times a day.</p>'+((p.medicine_times||[]).length?'<div class="grid g3">'+(p.medicine_times||[]).map((t,i)=>'<div class="stat s-teal"><b>'+esc(t)+'</b><span>Time '+(i+1)+'</span></div>').join('')+'</div>':'<div class="empty"><b>No medicine times set</b>Add times from the Edit tab.</div>')+'<p style="margin-top:16px">Medicine till (kab tak): <b>'+esc(p.medicine_end||'—')+'</b></p><button class="btn small alt" onclick="CURTAB=\'edit\';renderPatient()">Edit Medicine Times</button><h4>Today\'s Medicine Reminders</h4>'+(todaysRem.length?todaysRem.map(m=>'<div class="titem">'+statusChip(m.status)+' '+esc(m.body)+'<br><small class="muted">'+esc(m.scheduled_at||m.created_at)+'</small></div>').join(''):'<p class="muted">No medicine reminder scheduled for today.</p>')+'<h4>Patient Replies Today</h4>'+(todaysReplies.length?todaysReplies.map(x=>'<div class="titem">'+esc(x.text)+'<br><small class="muted">'+esc(x.created_at)+'</small></div>').join(''):'<p class="muted">No reply recorded today yet.</p>')+'</div>';
   } else if(CURTAB==='messages'){
-    b.innerHTML='<div class="glass card"><span class="eyebrow">WhatsApp</span><h3>WhatsApp Log — this patient</h3><div style="margin-bottom:14px">'+['Medicine Reminder','Follow-up','Report Ready','Extra Test','Condition Check'].map(t=>'<button class="btn small alt" onclick="sendMsg('+p.id+',\''+t+'\')">'+t+'</button>').join('')+'<button class="btn small alt" onclick="customMsg('+p.id+')">Custom</button></div>'+(CURPAT.messages.length?CURPAT.messages.map(m=>'<div class="titem">'+statusChip(m.status)+' <b>'+esc(m.type)+'</b>'+(m.automatic?' (auto)':'')+'<br>'+esc(m.body)+'<br><small class="muted">'+esc(m.created_at)+'</small>'+(m.status==='Scheduled'?' <button class="btn small red" onclick="stopMsg('+m.id+')">Stop</button>':'')+(m.status.indexOf('Failed (Real')===0?' <button class="btn small green" onclick="retryMsg('+m.id+')">Retry</button>':'')+'</div>').join(''):'<div class="empty"><b>No messages yet</b>Use the buttons above to send the first message.</div>')+'</div>';
+    b.innerHTML='<div class="glass card"><span class="eyebrow">Messages</span><h3>Message Log — this patient</h3><div style="margin-bottom:14px">'+['Medicine Reminder','Follow-up','Report Ready','Extra Test','Condition Check'].map(t=>'<button class="btn small alt" onclick="sendMsg('+p.id+',\''+t+'\')">'+t+'</button>').join('')+'<button class="btn small alt" onclick="customMsg('+p.id+')">Custom</button></div>'+(CURPAT.messages.length?CURPAT.messages.map(m=>'<div class="titem">'+statusChip(m.status)+' <b>'+esc(m.type)+'</b>'+(m.automatic?' (auto)':'')+'<br>'+esc(m.body)+'<br><small class="muted">'+esc(m.created_at)+'</small>'+(m.status==='Scheduled'?' <button class="btn small red" onclick="stopMsg('+m.id+')">Stop</button>':'')+(m.status.indexOf('Failed (Real')===0?' <button class="btn small green" onclick="retryMsg('+m.id+')">Retry</button>':'')+'</div>').join(''):'<div class="empty"><b>No messages yet</b>Use the buttons above to send the first message.</div>')+'</div>';
   } else if(CURTAB==='calls'){
     b.innerHTML='<div class="glass card"><span class="eyebrow">Voice Calls</span><h3>Call Log — this patient</h3><button class="btn violet" onclick="startCallFor('+p.id+')">Call Patient</button>'+(CURPAT.calls.length?CURPAT.calls.map(callHtml).join(''):'<div class="empty" style="margin-top:16px"><b>No calls yet</b>Press Call Patient to start the first voice call test.</div>')+'</div>';
   } else if(CURTAB==='reports'){
@@ -4447,7 +4540,7 @@ async function loadAct(){let d=await api('/api/activity');$('actList').innerHTML
 function showBackup(b){let el=$('backupStatus');if(!el)return;el.textContent=b&&b.last_backup?('Last backup: '+b.last_backup+' · '+String(b.modified_at||'').replace('T',' ')+' · '+b.count+' backup(s) kept'):'No backup created yet.'}
 async function loadSettings(){
   let d=await api('/api/settings');let s=d.settings||{};
-  ['whatsapp_provider','msg91_auth_key','msg91_whatsapp_number','msg91_template_language','msg91_wa_template_medicine','msg91_wa_template_followup','msg91_wa_template_report','msg91_wa_template_extra_test','msg91_wa_template_condition','msg91_wa_template_alert','msg91_wa_template_otp','sms_sid','sms_token','whatsapp_from','twilio_content_medicine','twilio_content_followup','twilio_content_report','twilio_content_extra_test','twilio_content_condition','twilio_content_alert','twilio_content_otp','rate_whatsapp','call_public_url'].forEach(k=>{let el=$('set_'+k);if(el&&s[k])el.value=s[k]});
+  ['message_channel','whatsapp_provider','msg91_auth_key','msg91_whatsapp_number','msg91_template_language','msg91_wa_template_medicine','msg91_wa_template_followup','msg91_wa_template_report','msg91_wa_template_extra_test','msg91_wa_template_condition','msg91_wa_template_alert','msg91_wa_template_otp','sms_sid','sms_token','whatsapp_from','twilio_content_medicine','twilio_content_followup','twilio_content_report','twilio_content_extra_test','twilio_content_condition','twilio_content_alert','twilio_content_otp','rate_whatsapp','call_public_url','sms_provider','rate_sms','msg91_sender_id','msg91_template_medicine','msg91_template_followup','msg91_template_report','msg91_template_extra_test','msg91_template_condition','msg91_template_alert','msg91_template_otp','sms_from','call_provider','call_sid','call_token','call_from','rate_call_minute'].forEach(k=>{let el=$('set_'+k);if(el&&s[k])el.value=s[k]});
   applyHospital();
   if($('webhookUrl'))$('webhookUrl').textContent=d.webhook_url||'—';
   let pc=$('providerChecklist');
@@ -4455,12 +4548,15 @@ async function loadSettings(){
 pc.innerHTML='<div>'+tick(d.whatsapp_provider==='msg91'?d.has_msg91_keys:d.has_whatsapp_keys)+' WhatsApp provider ('+esc(d.whatsapp_provider==='msg91'?'MSG91':'Twilio')+') '+(d.whatsapp_provider==='msg91'?(d.has_msg91_keys?'Auth Key + number bhare hain':'Auth Key + Integrated Number daalo'):(d.has_whatsapp_keys?'keys bhare hain':'SID/token/WhatsApp number daalo'))+'</div>'
     +'<div>'+tick(d.msg91_templates_filled>0)+' MSG91 WhatsApp Template Name: '+d.msg91_templates_filled+'/'+d.msg91_templates_total+' bhare hain</div>'
     +'<div>'+tick(!!d.webhook_url)+' Patient reply webhook URL: <b>'+esc(d.webhook_url||'—')+'</b> — Twilio console me Messaging webhook me daalo (HTTP POST)</div>'
-    +'<div>⬜ WhatsApp Business number jodna + template approve karwana — ye provider ki website par hoga, bina iske real WhatsApp nahi chalega</div>';}
+    +'<div>⬜ WhatsApp Business number jodna + template approve karwana — ye provider ki website par hoga, bina iske real WhatsApp nahi chalega</div>'
+    +'<div>'+tick(true)+' Message channel: <b>'+esc(d.message_channel==='sms'?'SMS':'WhatsApp (main)')+'</b> — Settings se badal sakte ho</div>'
+    +'<div>'+tick(d.sms_provider==='msg91'?d.has_msg91_sms_keys:d.has_sms_keys)+' SMS provider ('+esc(d.sms_provider==='msg91'?'MSG91':'Twilio')+') '+(d.sms_provider==='msg91'?(d.has_msg91_sms_keys?'Auth Key + Sender ID bhare hain, Template ID '+d.msg91_sms_templates_filled+'/'+d.msg91_sms_templates_total:'Auth Key + Sender ID + DLT Template ID daalo'):(d.has_sms_keys?'keys bhare hain':'SID/token/SMS number daalo'))+'</div>'
+    +'<div>'+tick(d.has_call_keys)+' Real Call keys '+(d.has_call_keys?'bhare hain':'nahi bhare — browser call test chalega')+'</div>';}
   showBackup(d.backup);
 }
 async function runBackup(){err('backupErr','');okbox('backupOk','');try{let d=await api('/api/backup/run','POST',{});showBackup(d.backup);okbox('backupOk','Backup created.')}catch(e){err('backupErr',e.message)}}
 async function saveSettings(){
-  let body={};['whatsapp_provider','msg91_auth_key','msg91_whatsapp_number','msg91_template_language','msg91_wa_template_medicine','msg91_wa_template_followup','msg91_wa_template_report','msg91_wa_template_extra_test','msg91_wa_template_condition','msg91_wa_template_alert','msg91_wa_template_otp','sms_sid','sms_token','whatsapp_from','twilio_content_medicine','twilio_content_followup','twilio_content_report','twilio_content_extra_test','twilio_content_condition','twilio_content_alert','twilio_content_otp','rate_whatsapp','call_public_url'].forEach(k=>{let el=$('set_'+k);body[k]=el?el.value:''});
+  let body={};['message_channel','whatsapp_provider','msg91_auth_key','msg91_whatsapp_number','msg91_template_language','msg91_wa_template_medicine','msg91_wa_template_followup','msg91_wa_template_report','msg91_wa_template_extra_test','msg91_wa_template_condition','msg91_wa_template_alert','msg91_wa_template_otp','sms_sid','sms_token','whatsapp_from','twilio_content_medicine','twilio_content_followup','twilio_content_report','twilio_content_extra_test','twilio_content_condition','twilio_content_alert','twilio_content_otp','rate_whatsapp','call_public_url','sms_provider','rate_sms','msg91_sender_id','msg91_template_medicine','msg91_template_followup','msg91_template_report','msg91_template_extra_test','msg91_template_condition','msg91_template_alert','msg91_template_otp','sms_from','call_provider','call_sid','call_token','call_from','rate_call_minute'].forEach(k=>{let el=$('set_'+k);body[k]=el?el.value:''});
   await api('/api/settings','POST',body);okbox('smsOk','Settings saved.');loadSettings();
 }
 async function testSms(){
@@ -4470,7 +4566,7 @@ async function testSms(){
 }
 async function testWhatsapp(){
   err('smsErr','');okbox('smsOk','');
-  let d=await api('/api/settings/test-whatsapp','POST',{to:$('test_sms_to').value});
+  let d=await api('/api/settings/test-whatsapp','POST',{to:$('test_wa_to').value});
   if(d.ok)okbox('smsOk',d.message);else err('smsErr',d.message);
 }
 async function saveProfile(){
