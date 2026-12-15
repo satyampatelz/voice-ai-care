@@ -228,9 +228,11 @@ class CsvAndChannelTests(unittest.TestCase):
         self.assertEqual(label, "Real WhatsApp")
         self.assertEqual(app.message_status(ok, detail, label), "Sent (Simulated)")
 
-    def test_sms_without_keys_is_simulated(self):
+    def test_whatsapp_only_without_keys_is_simulated(self):
+        # Ab sirf WhatsApp jata hai — SMS channel nahi hai.
         ok, detail, label = app.send_via_channel({}, "9876543210", "Namaste")
         self.assertFalse(ok)
+        self.assertEqual(label, "Real WhatsApp")
         self.assertEqual(app.message_status(ok, detail, label), "Sent (Simulated)")
 
 
@@ -327,3 +329,196 @@ class MonthlyVisitsTests(unittest.TestCase):
         self.assertEqual(m["followup_aaya"], 1)
         self.assertEqual(m["followup_nahi_aaya"], 1)
         self.assertEqual(m["followup_due"], 2)
+
+
+class FollowupReminderTests(unittest.TestCase):
+    def setUp(self):
+        from datetime import datetime
+        self.dt = datetime
+
+    def test_two_reminders_day_before_evening_and_morning(self):
+        fu = self.dt(2026, 12, 20, 10, 0)
+        now = self.dt(2026, 12, 18, 12, 0)
+        self.assertEqual(app.followup_reminder_times(fu, now),
+                         [self.dt(2026, 12, 19, 19, 0),
+                          self.dt(2026, 12, 20, 8, 0)])
+
+    def test_tomorrow_after_evening_only_morning(self):
+        fu = self.dt(2026, 12, 20, 10, 0)
+        now = self.dt(2026, 12, 19, 20, 0)
+        self.assertEqual(app.followup_reminder_times(fu, now),
+                         [self.dt(2026, 12, 20, 8, 0)])
+
+    def test_today_more_than_two_hours_one_reminder(self):
+        fu = self.dt(2026, 12, 20, 15, 0)
+        now = self.dt(2026, 12, 20, 10, 0)
+        self.assertEqual(app.followup_reminder_times(fu, now),
+                         [self.dt(2026, 12, 20, 13, 0)])
+
+    def test_today_too_soon_and_past_no_reminder(self):
+        self.assertEqual(app.followup_reminder_times(
+            self.dt(2026, 12, 20, 11, 0), self.dt(2026, 12, 20, 10, 0)), [])
+        self.assertEqual(app.followup_reminder_times(
+            self.dt(2026, 12, 19, 10, 0), self.dt(2026, 12, 20, 10, 0)), [])
+        self.assertEqual(app.followup_reminder_times("", self.dt(2026, 12, 20)), [])
+
+    def test_early_morning_followup_skips_morning_reminder(self):
+        fu = self.dt(2026, 12, 20, 7, 0)
+        now = self.dt(2026, 12, 18, 12, 0)
+        self.assertEqual(app.followup_reminder_times(fu, now),
+                         [self.dt(2026, 12, 19, 19, 0)])
+
+
+class Msg91WhatsAppTests(unittest.TestCase):
+    SETTINGS = {"whatsapp_provider": "msg91", "msg91_auth_key": "key123",
+                "msg91_whatsapp_number": "919876543210",
+                "msg91_template_language": "hi",
+                "msg91_wa_template_followup": "followup_reminder",
+                "msg91_wa_template_otp": "otp_code",
+                "msg91_wa_template_condition": "condition_check"}
+
+    def test_payload_variable_mapping(self):
+        payload, err = app.msg91_whatsapp_payload(
+            self.SETTINGS, "+91 98765-43210", "Follow-up",
+            var1="Ramesh", var2="Seva Aspatal", var3="Sugar")
+        self.assertIsNone(err)
+        self.assertEqual(payload["integrated_number"], "919876543210")
+        self.assertEqual(payload["content_type"], "template")
+        tpl = payload["payload"]["template"]
+        self.assertEqual(tpl["name"], "followup_reminder")
+        self.assertEqual(tpl["language"], {"code": "hi",
+                                           "policy": "deterministic"})
+        comp = tpl["to_and_components"][0]
+        self.assertEqual(comp["to"], ["919876543210"])
+        self.assertEqual(comp["components"]["body_1"]["value"], "Ramesh")
+        self.assertEqual(comp["components"]["body_2"]["value"], "Seva Aspatal")
+        self.assertEqual(comp["components"]["body_3"]["value"], "Sugar")
+
+    def test_otp_template_body1_is_code(self):
+        payload, err = app.msg91_whatsapp_payload(
+            self.SETTINGS, "9876543210", "OTP", var1="123456",
+            var2="Seva Aspatal", var3="sevaaspatal")
+        self.assertIsNone(err)
+        tpl = payload["payload"]["template"]
+        self.assertEqual(tpl["name"], "otp_code")
+        self.assertEqual(
+            tpl["to_and_components"][0]["components"]["body_1"]["value"],
+            "123456")
+
+    def test_custom_message_clear_error_msg91(self):
+        payload, err = app.msg91_whatsapp_payload(
+            self.SETTINGS, "9876543210", "Custom")
+        self.assertIsNone(payload)
+        self.assertIn("Custom message MSG91 WhatsApp", err)
+        r = app.send_message(self.SETTINGS, "9876543210", "hello",
+                             msg_type="Custom")
+        self.assertFalse(r["ok"])
+        self.assertFalse(r["simulated"])
+        self.assertEqual(r["provider"], "MSG91")
+        self.assertEqual(r["label"], "Real WhatsApp")
+
+    def test_missing_keys_or_template_is_simulated(self):
+        r = app.send_message({"whatsapp_provider": "msg91"}, "9876543210",
+                             "x", msg_type="Follow-up")
+        self.assertFalse(r["ok"])
+        self.assertTrue(r["simulated"])
+        self.assertEqual(app.message_status(r["ok"], r["detail"], r["label"]),
+                         "Sent (Simulated)")
+        s = dict(self.SETTINGS)
+        del s["msg91_wa_template_followup"]
+        r = app.send_message(s, "9876543210", "x", msg_type="Follow-up")
+        self.assertTrue(r["simulated"])
+
+    def test_alert_falls_back_to_condition_template(self):
+        payload, err = app.msg91_whatsapp_payload(
+            self.SETTINGS, "9876543210", "Alert", var1="Ramesh",
+            var2="Seva", var3="RAM45M: bukhar hai")
+        self.assertIsNone(err)
+        self.assertEqual(payload["payload"]["template"]["name"],
+                         "condition_check")
+
+    def test_provider_choice(self):
+        self.assertEqual(app.whatsapp_provider_name({}), "msg91")
+        self.assertEqual(app.whatsapp_provider_name(
+            {"whatsapp_provider": "twilio"}), "twilio")
+        self.assertEqual(app.whatsapp_provider_name(
+            {"sms_sid": "ACx", "whatsapp_from": "+1415"}), "twilio")
+
+
+class WhatsAppOnlyUiTests(unittest.TestCase):
+    def test_no_sms_or_call_section_in_ui(self):
+        html = app.HTML
+        self.assertNotIn("set_sms_provider", html)
+        self.assertNotIn("set_message_channel", html)
+        self.assertNotIn("Real Phone Calls", html)
+        self.assertNotIn("['calls','Calls'", html)
+        self.assertNotIn("Send Test SMS", html)
+        self.assertIn("Send WhatsApp", html)
+        self.assertIn("WhatsApp Provider", html)
+        self.assertIn("msg91_wa_template_followup", html)
+
+
+class CostEstimateTests(unittest.TestCase):
+    def test_estimate_with_rates(self):
+        est = app.cost_estimate(100, 10, 5, {"sms": "0.25",
+                                              "whatsapp": "0.80",
+                                              "call_minute": "2"})
+        self.assertEqual(est["amount"], 43.0)
+        self.assertIn("Estimate", est["label"])
+
+    def test_missing_needed_rate_is_none(self):
+        self.assertIsNone(app.cost_estimate(10, 0, 0, {}))
+        self.assertIsNone(app.cost_estimate(0, 5, 0, {"sms": "0.25"}))
+        self.assertIsNone(app.cost_estimate(0, 0, 0, {}))
+
+    def test_zero_use_with_rate_is_zero(self):
+        est = app.cost_estimate(0, 0, 0, {"sms": "0.25"})
+        self.assertEqual(est["amount"], 0.0)
+
+
+class ImportParseTests(unittest.TestCase):
+    CSV = ("Name,Age,Gender,Mobile,Disease,Language,Medicine Times,"
+           "Medicine End,Follow-up Days,Consent\n"
+           "राम कुमार,45,Male,+91 98765-43210,Sugar,Hindi,09:00;21:00,,7,Yes\n"
+           "Sunita,32,F,9812345678,Bukhar,English,08:00,,5,No\n"
+           ",20,M,9812345679,X,Hindi,,,7,Yes\n")
+
+    def test_parse_hindi_plus91_semicolon_and_consent(self):
+        r = app.parse_import_rows(self.CSV)
+        self.assertEqual(r["total"], 3)
+        self.assertEqual(len(r["candidates"]), 1)
+        clean = r["candidates"][0]["clean"]
+        self.assertEqual(clean["name"], "राम कुमार")
+        self.assertEqual(clean["mobile"], "+919876543210")
+        self.assertEqual(clean["medicine_times"], ["09:00", "21:00"])
+        self.assertEqual(clean["gender"], "M")
+        rows = {e["row"] for e in r["errors"]}
+        self.assertEqual(rows, {3, 4})
+
+    def test_consent_confirmed_and_language_fallback(self):
+        r = app.parse_import_rows(self.CSV, consent_confirmed=True)
+        self.assertEqual(len(r["candidates"]), 2)
+        self.assertEqual(r["candidates"][1]["clean"]["language"], "Hindi")
+
+    def test_bom_and_header_case_space(self):
+        text = "\ufeff name , AGE ,Gender\nAsha,30,F\n"
+        r = app.parse_import_rows(text, consent_confirmed=True)
+        self.assertEqual(len(r["candidates"]), 1)
+
+    def test_missing_header_and_bad_age(self):
+        r = app.parse_import_rows("Foo,Bar\nx,y\n")
+        self.assertEqual(len(r["candidates"]), 0)
+        self.assertTrue(r["errors"])
+        r = app.parse_import_rows("Name,Age,Gender\nAsha,abc,F\n",
+                                  consent_confirmed=True)
+        self.assertEqual(len(r["candidates"]), 0)
+        self.assertEqual(r["errors"][0]["row"], 2)
+
+    def test_duplicate_reason(self):
+        clean = {"name": "Ram Kumar", "age": 45, "gender": "M",
+                 "mobile": "+919876543210"}
+        existing = [{"name": "Other", "age": 45, "gender": "M",
+                     "mobile": "9876543210", "patient_id": "OTH45M"}]
+        self.assertIsNotNone(app.import_duplicate_reason(clean, existing))
+        clean2 = dict(clean, age=46, name="Different")
+        self.assertIsNone(app.import_duplicate_reason(clean2, existing))
