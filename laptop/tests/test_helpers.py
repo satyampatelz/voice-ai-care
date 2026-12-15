@@ -548,3 +548,72 @@ class ImportParseTests(unittest.TestCase):
         self.assertIsNotNone(app.import_duplicate_reason(clean, existing))
         clean2 = dict(clean, age=46, name="Different")
         self.assertIsNone(app.import_duplicate_reason(clean2, existing))
+
+
+class TalkChannelTests(unittest.TestCase):
+    def test_default_is_whatsapp(self):
+        self.assertEqual(app.default_talk_channel({}), "whatsapp")
+        self.assertEqual(app.default_talk_channel(None), "whatsapp")
+        self.assertEqual(
+            app.default_talk_channel({"default_talk_channel": "galat"}),
+            "whatsapp")
+
+    def test_all_channels_kept(self):
+        for value in ("whatsapp", "link", "sms", "call"):
+            self.assertEqual(
+                app.default_talk_channel({"default_talk_channel": value}),
+                value)
+        self.assertEqual(
+            app.default_talk_channel({"default_talk_channel": "Free Link Call"}),
+            "link")
+
+
+class TalkLinkHelperTests(unittest.TestCase):
+    def test_token_hash_is_not_token(self):
+        digest = app.talk_token_hash("secret-token")
+        self.assertNotEqual(digest, "secret-token")
+        self.assertEqual(len(digest), 64)
+
+    def test_expiry(self):
+        past = (app.now_dt() - app.timedelta(days=1)).isoformat()
+        future = (app.now_dt() + app.timedelta(days=7)).isoformat()
+        self.assertTrue(app.talk_link_expired(past))
+        self.assertFalse(app.talk_link_expired(future))
+        self.assertTrue(app.talk_link_expired(""))
+        self.assertTrue(app.talk_link_expired(None))
+
+    def test_call_type_selection(self):
+        self.assertEqual(app.talk_call_type(""), "Follow-up")
+        self.assertEqual(app.talk_call_type("followup"), "Follow-up")
+        self.assertEqual(app.talk_call_type("medicine"), "Medicine Reminder")
+        self.assertEqual(app.talk_call_type("Report Ready"), "Report Ready")
+        self.assertEqual(app.talk_call_type("test"), "Extra Test")
+        self.assertEqual(app.talk_call_type("condition"), "Condition Check")
+        self.assertEqual(app.talk_call_type("kuch bhi"), "Follow-up")
+
+    def test_questions_fixed_and_language(self):
+        hindi = app.talk_questions("Hindi", "Follow-up")
+        self.assertTrue(hindi)
+        self.assertEqual(hindi, app.CALL_SCRIPTS["Hindi"]["Follow-up"])
+        # Galat language par Hindi fallback, sawal hamesha fixed list se.
+        self.assertEqual(app.talk_questions("English", "condition"),
+                         app.CALL_SCRIPTS["Hindi"]["Condition Check"])
+        self.assertEqual(app.talk_questions("Bhojpuri", "medicine"),
+                         app.CALL_SCRIPTS["Bhojpuri"]["Medicine Reminder"])
+
+
+class VoiceHookTests(unittest.TestCase):
+    def test_not_installed_is_honest_error(self):
+        self.assertFalse(app.whisper_available({}))
+        self.assertFalse(app.piper_available({}))
+        text, err = app.transcribe_audio({}, b"audio")
+        self.assertIsNone(text)
+        self.assertIn("install", err)
+        data, err = app.synthesize_speech({}, "Namaste")
+        self.assertIsNone(data)
+        self.assertIn("install", err)
+
+    def test_only_whisper_piper_commands_allowed(self):
+        self.assertIsNone(app._voice_cmd_parts("rm -rf /"))
+        self.assertIsNone(app._voice_cmd_parts("python3 evil.py"))
+        self.assertIsNone(app._voice_cmd_parts(""))
