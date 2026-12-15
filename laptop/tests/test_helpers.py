@@ -232,3 +232,98 @@ class CsvAndChannelTests(unittest.TestCase):
         ok, detail, label = app.send_via_channel({}, "9876543210", "Namaste")
         self.assertFalse(ok)
         self.assertEqual(app.message_status(ok, detail, label), "Sent (Simulated)")
+
+
+class TwilioSignatureTests(unittest.TestCase):
+    def _sign(self, url, params, token):
+        import base64 as b64
+        import hashlib as hl
+        import hmac as hm
+        data = url + "".join(k + params[k] for k in sorted(params))
+        return b64.b64encode(
+            hm.new(token.encode(), data.encode(), hl.sha1).digest()).decode()
+
+    def test_valid_signature_passes(self):
+        url = "https://voiceaicare.duckdns.org/webhook/twilio"
+        params = {"From": "+919876543210", "To": "+14155238886",
+                  "Body": "बुखार है"}
+        sig = self._sign(url, params, "test-token")
+        self.assertTrue(app.twilio_signature_valid(url, params, "test-token", sig))
+
+    def test_wrong_token_or_body_fails(self):
+        url = "https://voiceaicare.duckdns.org/webhook/twilio"
+        params = {"From": "+919876543210", "Body": "bukhar hai"}
+        sig = self._sign(url, params, "test-token")
+        self.assertFalse(app.twilio_signature_valid(url, params, "galat-token", sig))
+        changed = dict(params, Body="sab theek hai")
+        self.assertFalse(app.twilio_signature_valid(url, changed, "test-token", sig))
+        self.assertFalse(app.twilio_signature_valid(url, params, "test-token", ""))
+        self.assertFalse(app.twilio_signature_valid(url, params, "", sig))
+
+
+class ReplyCommandTests(unittest.TestCase):
+    def test_stop_words(self):
+        for text in ("STOP", "stop.", "band karo", "message band karo",
+                     "unsubscribe", "बंद करो", "रोक दो"):
+            self.assertEqual(app.reply_command(text), "stop", text)
+
+    def test_start_words(self):
+        for text in ("START", "shuru karo", "शुरू करो", "चालू करो"):
+            self.assertEqual(app.reply_command(text), "start", text)
+
+    def test_normal_sentence_is_not_command(self):
+        self.assertIsNone(app.reply_command("dawai band kar di hai"))
+        self.assertIsNone(app.reply_command("bukhar hai"))
+        self.assertIsNone(app.reply_command(""))
+
+
+class MonthlyVisitsTests(unittest.TestCase):
+    """Monthly paribhasha: aaya/nahi visits se; due = visits + pending.
+    Aaya mark karke followup aage badhane par due ghata nahi."""
+
+    def setUp(self):
+        self.conn = sqlite3.connect(":memory:")
+        self.conn.row_factory = sqlite3.Row
+        self.conn.executescript("""
+            CREATE TABLE messages(hospital_pk INTEGER, status TEXT, created_at TEXT);
+            CREATE TABLE reports(hospital_pk INTEGER, created_at TEXT);
+            CREATE TABLE alerts(hospital_pk INTEGER, created_at TEXT);
+            CREATE TABLE calls(hospital_pk INTEGER, created_at TEXT);
+            CREATE TABLE patients(id INTEGER, hospital_pk INTEGER,
+                followup_at TEXT, archived INTEGER DEFAULT 0);
+            CREATE TABLE visits(id INTEGER, hospital_pk INTEGER, patient_pk INTEGER,
+                visit_date TEXT, outcome TEXT);
+        """)
+        self.today = app.today_ist().isoformat()
+
+    def tearDown(self):
+        self.conn.close()
+
+    def test_due_does_not_drop_after_aaya(self):
+        # Patient aaj due tha, Aaya mark hua, agla follow-up 7 din baad
+        # (mahine ke andar ho ya bahar, due kam se kam 1 rahega).
+        self.conn.execute("INSERT INTO patients VALUES(1,1,?,0)",
+                          (app.today_ist().isoformat() + "T10:00",))
+        before = app.monthly_report(self.conn, 1)
+        self.assertEqual(before["followup_due"], 1)
+        self.assertEqual(before["followup_aaya"], 0)
+        # Aaya visit + followup_at aage badha diya
+        from datetime import timedelta
+        nxt = (app.today_ist() + timedelta(days=7)).isoformat() + "T10:00"
+        self.conn.execute("INSERT INTO visits VALUES(1,1,1,?,'Aaya')",
+                          (self.today + "T11:00:00",))
+        self.conn.execute("UPDATE patients SET followup_at=? WHERE id=1", (nxt,))
+        after = app.monthly_report(self.conn, 1)
+        self.assertEqual(after["followup_aaya"], 1)
+        self.assertGreaterEqual(after["followup_due"], 1)
+
+    def test_two_visits_both_counted(self):
+        self.conn.execute("INSERT INTO patients VALUES(1,1,'',0)")
+        self.conn.execute("INSERT INTO visits VALUES(1,1,1,?,'Aaya')",
+                          (self.today + "T10:00:00",))
+        self.conn.execute("INSERT INTO visits VALUES(2,1,1,?,'Nahi aaya')",
+                          (self.today + "T12:00:00",))
+        m = app.monthly_report(self.conn, 1)
+        self.assertEqual(m["followup_aaya"], 1)
+        self.assertEqual(m["followup_nahi_aaya"], 1)
+        self.assertEqual(m["followup_due"], 2)
