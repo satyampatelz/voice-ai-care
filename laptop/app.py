@@ -4400,6 +4400,7 @@ body.light.inapp .sidetoggle{background:#fff;color:#6D28D9}
       <button class="btn violet" onclick="startCallFromPage()">Call Patient (Browser Test)</button>
       <button class="btn green" onclick="realCallFromPage()">Real Call (Twilio)</button>
       <p class="muted small">Real Call tabhi chalega jab Settings me calling keys bhare hon aur app public HTTPS link se khula ho. Bina keys ke saaf error aayega — nakli call nahi dikhega. Recording wali awaaz Hindi me hai; live browser script patient ki language (Hindi/Bhojpuri/Magahi) ke hisaab se bolti hai.</p>
+      <p class="muted small"><b>Free Link Call:</b> patient page par "Copy Talk Link" ya "Send Talk Link on WhatsApp" dabayein. Patient link khol kar browser me AI se baat karega — call ka paisa nahi lagega. Ye WhatsApp ke andar wali call nahi hai. Default rasta Settings me chuna jata hai, default WhatsApp hai; SMS aur Normal Call bhi rakhe hain.</p>
     </div>
     <div class="glass card"><h3>Call Log</h3><div id="callLog">—</div></div>
   </section>
@@ -4449,6 +4450,14 @@ body.light.inapp .sidetoggle{background:#fff;color:#6D28D9}
       <button class="btn alt" onclick="uploadLogo()">Upload Logo</button>
       <button class="btn alt" onclick="removeLogo()">Remove Logo</button>
       <div class="ok" id="logoOk"></div><div class="err" id="logoErr"></div>
+    </div>
+    <div class="glass card"><h3>Default Way to Talk to Patient</h3>
+      <p class="muted small">Sab raste rakhe hain — WhatsApp, Free Link Call, SMS aur Normal Call. Yahan sirf default chunein; patient page par default pehle dikhega, baki option bhi wahi rahenge.</p>
+      <div class="fgrid">
+        <div><label>Default way to talk to patient</label><select id="set_default_talk_channel"><option value="whatsapp">WhatsApp (default)</option><option value="link">Free Link Call</option><option value="sms">SMS</option><option value="call">Normal Call</option></select></div>
+      </div>
+      <p class="muted small">Free Link Call: patient ko ek link jata hai, link khol kar bada button dabata hai aur browser me AI se baat karta hai — call ka paisa nahi lagta. Ye WhatsApp ke andar wali call nahi hai. Follow-up reminder ke saath link tabhi jayega jab upar Public URL bhara ho aur message free-form channel se jaye; MSG91 template route par link nahi ja sakta.</p>
+      <button class="btn" onclick="saveSettings()">Save Settings</button>
     </div>
     <div class="glass card"><h3>Provider Checklist</h3>
       <div id="providerChecklist" class="muted small">Checklist loading…</div>
@@ -4540,6 +4549,17 @@ body.light.inapp .sidetoggle{background:#fff;color:#6D28D9}
       <button class="btn" onclick="saveSettings()">Save Settings</button>
       <button class="btn alt" onclick="testCall()">Test Calling Settings</button>
       <div class="ok" id="callOk"></div><div class="err" id="callErr"></div>
+    </div>
+    <div class="glass card"><h3>Server Voice (Optional — Whisper + Piper)</h3>
+      <p class="muted small">Free Link Call bina iske bhi chalegi — browser ki awaaz bolegi aur browser hi sunega. Server par Whisper (sunna) aur Piper (bolna) install ho toh yahan command/model daalein, phir talk page server ki awaaz use karegi. Model app ke saath nahi aata; install ke steps README me hain.</p>
+      <div class="fgrid">
+        <div><label>Whisper Command (optional)</label><input id="set_whisper_command" placeholder="whisper"></div>
+        <div><label>Whisper Model (optional, jaise small)</label><input id="set_whisper_model" placeholder="small"></div>
+        <div><label>Piper Command (optional)</label><input id="set_piper_command" placeholder="piper"></div>
+        <div><label>Piper Hindi Voice Model Path (optional)</label><input id="set_piper_model" placeholder="/home/ubuntu/piper/hi_IN-....onnx"></div>
+      </div>
+      <p class="muted small" id="voiceToolStatus">Server voice status loading…</p>
+      <button class="btn" onclick="saveSettings()">Save Settings</button>
     </div>
     <div class="glass card"><h3>Data Backup</h3>
       <p class="muted small" id="backupStatus">Backup status loading…</p>
@@ -4876,13 +4896,48 @@ async function savePatient(force){
 /* ---------- Patient detail ---------- */
 async function openPatient(id){showPage('patients');await selectPatient(id)}
 function goSendMessage(id){showPage('messages');setTimeout(()=>{let s=$('m_patient');if(s){s.value=id;previewMsg()}},60)}
+function talkActionButtons(p){
+  // Sab rakho, default pehle: Settings wala default rasta sabse pehle
+  // aur green, baki saare option bhi wahi dikhenge (hatana nahi hai).
+  let def=(CURPAT&&CURPAT.default_talk_channel)||'whatsapp';
+  let groups={
+    whatsapp:'<button class="btn" onclick="goSendMessage('+p.id+')">Send WhatsApp</button>',
+    link:'<button class="btn" onclick="copyTalkLink('+p.id+')">Copy Talk Link</button><button class="btn" onclick="sendTalkLink('+p.id+')">Send Talk Link on WhatsApp</button>',
+    sms:'<button class="btn alt" onclick="goSendMessage('+p.id+')">Send SMS</button>',
+    call:'<button class="btn green" onclick="realCall('+p.id+')">Real Call</button><button class="btn violet" onclick="startCallFor('+p.id+')">Call Patient</button>'
+  };
+  let order=[def,'whatsapp','link','sms','call'].filter((v,i,a)=>a.indexOf(v)===i);
+  return order.map(k=>groups[k]).join('')
+    +'<div style="margin-top:8px"><span class="muted small">Free Link Call type: </span>'
+    +'<select id="talkType" style="width:auto;display:inline-block;padding:8px 12px">'
+    +['Follow-up','Medicine Reminder','Report Ready','Extra Test','Condition Check'].map(t=>'<option>'+t+'</option>').join('')
+    +'</select><button class="btn small alt" onclick="revokeTalkLink('+p.id+')">Band Karein Purana Link</button>'
+    +'<span class="muted small"> Link 7 din chalega, naya link banne par purana band ho jayega.</span></div>';
+}
+async function copyTalkLink(id){
+  try{let d=await api('/api/patients/'+id+'/talk-link','POST',{type:($('talkType')||{}).value||'Follow-up'});
+    try{await navigator.clipboard.writeText(d.url);alert('Talk link copy ho gaya. Patient ko bhej dein:\n'+d.url)}
+    catch(e){prompt('Talk link copy karein:',d.url)}
+  }catch(e){alert(e.message)}
+}
+async function sendTalkLink(id){
+  try{let d=await api('/api/patients/'+id+'/talk-link/send','POST',{type:($('talkType')||{}).value||'Follow-up'});
+    alert('Talk link WhatsApp — '+d.status+'. '+d.detail);
+    if(CURPAT&&CURPAT.patient.id===id)openPatient(id);loadDash();
+  }catch(e){alert(e.message)}
+}
+async function revokeTalkLink(id){
+  if(!confirm('Is patient ka talk link band kar dein?'))return;
+  try{await api('/api/patients/'+id+'/talk-link/revoke','POST',{});alert('Talk link band ho gaya.')}
+  catch(e){alert(e.message)}
+}
 function renderPatient(){
   let p=CURPAT.patient;
   let sentCount=CURPAT.messages.filter(m=>String(m.status||'').indexOf('Sent')===0).length;
   let activeAlerts=CURPAT.alerts.filter(a=>!a.resolved).length;
   $('patHeader').innerHTML='<div class="rowflex"><div class="avatar" style="width:72px;height:72px;font-size:26px">'+initials(p.name)+'</div><div style="flex:1;min-width:220px"><span class="eyebrow">Patient</span><h2 class="serif" style="margin:0 0 8px;font-size:34px;line-height:1.15">'+esc(p.name)+'</h2><span class="pid-label">'+esc(p.patient_id)+'</span> <span class="badge grey">'+esc(p.disease||'—')+'</span> <span class="badge">'+esc(p.language)+'</span> <span class="badge '+(p.consent?'green':'amber')+'">'+(p.consent?'Consent: Yes':'Consent: Not recorded')+'</span>'+(p.messages_off?' <span class="badge red">Messages OFF</span>':'')+(p.archived?' <span class="badge amber">Archived</span>':'')+'<div class="muted small" style="margin-top:8px">Age '+p.age+' · '+esc(p.gender)+' · Mobile '+esc(p.mobile)+'<br>Follow-up: '+esc((p.followup_at||'—').replace('T',' '))+'</div></div></div>'
   +'<div class="qstats"><div class="qstat"><b style="color:var(--teal)">'+((p.medicine_times||[]).length)+'</b><span>Medicine Times / Day</span></div><div class="qstat"><b style="color:#93C5FD">'+sentCount+'</b><span>Messages Sent</span></div><div class="qstat"><b style="color:#C084FC">'+CURPAT.calls.length+'</b><span>Calls Done</span></div><div class="qstat"><b style="color:var(--red)">'+activeAlerts+'</b><span>Active Alerts</span></div></div>'
-  +'<div style="margin-top:18px">'+((ME&&ME.role!=='Doctor')?'':'<button class="btn violet" onclick="startCallFor('+p.id+')">Call Patient</button><button class="btn green" onclick="realCall('+p.id+')">Real Call</button><button class="btn" onclick="goSendMessage('+p.id+')">Send WhatsApp</button>')+'<button class="btn alt" onclick="CURTAB=\'edit\';renderPatient()">Edit</button><button class="btn alt" onclick="printPatient()">Print Summary</button>'+((ME&&ME.role!=='Doctor')?'':(p.messages_off?'<button class="btn green" onclick="resumeAll('+p.id+')">Resume Messages</button>':'<button class="btn red" onclick="stopAll('+p.id+')">Stop All Messages</button>')+(p.archived?'<button class="btn green" onclick="archivePatient('+p.id+',false)">Unarchive</button>':'<button class="btn alt" onclick="archivePatient('+p.id+',true)">Archive Patient</button>'))+'</div>'
+  +'<div style="margin-top:18px">'+((ME&&ME.role!=='Doctor')?'':talkActionButtons(p))+'<button class="btn alt" onclick="CURTAB=\'edit\';renderPatient()">Edit</button><button class="btn alt" onclick="printPatient()">Print Summary</button>'+((ME&&ME.role!=='Doctor')?'':(p.messages_off?'<button class="btn green" onclick="resumeAll('+p.id+')">Resume Messages</button>':'<button class="btn red" onclick="stopAll('+p.id+')">Stop All Messages</button>')+(p.archived?'<button class="btn green" onclick="archivePatient('+p.id+',false)">Unarchive</button>':'<button class="btn alt" onclick="archivePatient('+p.id+',true)">Archive Patient</button>'))+'</div>'
   +((ME&&ME.role!=='Doctor')?'':'<div style="margin-top:10px"><span class="muted small">Follow-up outcome: </span>'+(p.followup_outcome?'<span class="badge '+(p.followup_outcome==='Aaya'?'green':'amber')+'">'+esc(p.followup_outcome)+'</span> ':'')+'<button class="btn small green" onclick="markOutcome('+p.id+',\'Aaya\','+(p.followup_days||7)+')">Aaya</button><button class="btn small alt" onclick="markOutcome('+p.id+',\'Nahi aaya\','+(p.followup_days||7)+')">Nahi aaya</button></div>');
   let tabs=(ME&&ME.role!=='Doctor')?[['overview','Overview'],['medicine','Medicine'],['reports','Test Results'],['history','History'],['edit','Edit']]:[['overview','Overview'],['medicine','Medicine'],['messages','Messages'],['calls','Calls'],['reports','Test Results'],['history','History'],['edit','Edit']]; if(!tabs.some(t=>t[0]===CURTAB))CURTAB='overview';
   $('patTabs').innerHTML=tabs.map(t=>'<div class="ptab '+(CURTAB===t[0]?'on':'')+'" onclick="CURTAB=\''+t[0]+'\';renderPatient()">'+t[1]+'</div>').join('');
@@ -5147,7 +5202,7 @@ async function loadAct(){let d=await api('/api/activity');$('actList').innerHTML
 function showBackup(b){let el=$('backupStatus');if(!el)return;el.textContent=b&&b.last_backup?('Last backup: '+b.last_backup+' · '+String(b.modified_at||'').replace('T',' ')+' · '+b.count+' backup(s) kept'):'No backup created yet.'}
 async function loadSettings(){
   let d=await api('/api/settings');let s=d.settings||{};
-  ['message_channel','whatsapp_provider','msg91_auth_key','msg91_whatsapp_number','msg91_template_language','msg91_wa_template_medicine','msg91_wa_template_followup','msg91_wa_template_report','msg91_wa_template_extra_test','msg91_wa_template_condition','msg91_wa_template_alert','msg91_wa_template_otp','sms_sid','sms_token','whatsapp_from','twilio_content_medicine','twilio_content_followup','twilio_content_report','twilio_content_extra_test','twilio_content_condition','twilio_content_alert','twilio_content_otp','rate_whatsapp','call_public_url','sms_provider','rate_sms','msg91_sender_id','msg91_template_medicine','msg91_template_followup','msg91_template_report','msg91_template_extra_test','msg91_template_condition','msg91_template_alert','msg91_template_otp','sms_from','call_provider','call_sid','call_token','call_from','rate_call_minute'].forEach(k=>{let el=$('set_'+k);if(el&&s[k])el.value=s[k]});
+  ['message_channel','default_talk_channel','whisper_command','whisper_model','piper_command','piper_model','whatsapp_provider','msg91_auth_key','msg91_whatsapp_number','msg91_template_language','msg91_wa_template_medicine','msg91_wa_template_followup','msg91_wa_template_report','msg91_wa_template_extra_test','msg91_wa_template_condition','msg91_wa_template_alert','msg91_wa_template_otp','sms_sid','sms_token','whatsapp_from','twilio_content_medicine','twilio_content_followup','twilio_content_report','twilio_content_extra_test','twilio_content_condition','twilio_content_alert','twilio_content_otp','rate_whatsapp','call_public_url','sms_provider','rate_sms','msg91_sender_id','msg91_template_medicine','msg91_template_followup','msg91_template_report','msg91_template_extra_test','msg91_template_condition','msg91_template_alert','msg91_template_otp','sms_from','call_provider','call_sid','call_token','call_from','rate_call_minute'].forEach(k=>{let el=$('set_'+k);if(el&&s[k])el.value=s[k]});
   applyHospital();
   if($('webhookUrl'))$('webhookUrl').textContent=d.webhook_url||'—';
   let pc=$('providerChecklist');
@@ -5157,13 +5212,16 @@ pc.innerHTML='<div>'+tick(d.whatsapp_provider==='msg91'?d.has_msg91_keys:d.has_w
     +'<div>'+tick(!!d.webhook_url)+' Patient reply webhook URL: <b>'+esc(d.webhook_url||'—')+'</b> — Twilio console me Messaging webhook me daalo (HTTP POST)</div>'
     +'<div>⬜ WhatsApp Business number jodna + template approve karwana — ye provider ki website par hoga, bina iske real WhatsApp nahi chalega</div>'
     +'<div>'+tick(true)+' Message channel: <b>'+esc(d.message_channel==='sms'?'SMS':'WhatsApp (main)')+'</b> — Settings se badal sakte ho</div>'
+    +'<div>'+tick(true)+' Default way to talk: <b>'+esc({whatsapp:'WhatsApp (default)',link:'Free Link Call',sms:'SMS',call:'Normal Call'}[d.default_talk_channel]||'WhatsApp (default)')+'</b> — baki option bhi rakhe hain</div>'
+    +'<div>'+tick(d.whisper_available||d.piper_available)+' Server voice: Whisper '+(d.whisper_available?'chal raha hai':'install nahi — browser sunega')+', Piper '+(d.piper_available?'chal raha hai':'install nahi — browser bolega')+'</div>'
     +'<div>'+tick(d.sms_provider==='msg91'?d.has_msg91_sms_keys:d.has_sms_keys)+' SMS provider ('+esc(d.sms_provider==='msg91'?'MSG91':'Twilio')+') '+(d.sms_provider==='msg91'?(d.has_msg91_sms_keys?'Auth Key + Sender ID bhare hain, Template ID '+d.msg91_sms_templates_filled+'/'+d.msg91_sms_templates_total:'Auth Key + Sender ID + DLT Template ID daalo'):(d.has_sms_keys?'keys bhare hain':'SID/token/SMS number daalo'))+'</div>'
     +'<div>'+tick(d.has_call_keys)+' Real Call keys '+(d.has_call_keys?'bhare hain':'nahi bhare — browser call test chalega')+'</div>';}
   showBackup(d.backup);
+  if($('voiceToolStatus'))$('voiceToolStatus').textContent='Abhi: Whisper '+(d.whisper_available?'server par chal raha hai':'server par nahi hai — browser sunega')+' · Piper '+(d.piper_available?'server par chal raha hai':'server par nahi hai — browser bolega')+'.';
 }
 async function runBackup(){err('backupErr','');okbox('backupOk','');try{let d=await api('/api/backup/run','POST',{});showBackup(d.backup);okbox('backupOk','Backup created.')}catch(e){err('backupErr',e.message)}}
 async function saveSettings(){
-  let body={};['message_channel','whatsapp_provider','msg91_auth_key','msg91_whatsapp_number','msg91_template_language','msg91_wa_template_medicine','msg91_wa_template_followup','msg91_wa_template_report','msg91_wa_template_extra_test','msg91_wa_template_condition','msg91_wa_template_alert','msg91_wa_template_otp','sms_sid','sms_token','whatsapp_from','twilio_content_medicine','twilio_content_followup','twilio_content_report','twilio_content_extra_test','twilio_content_condition','twilio_content_alert','twilio_content_otp','rate_whatsapp','call_public_url','sms_provider','rate_sms','msg91_sender_id','msg91_template_medicine','msg91_template_followup','msg91_template_report','msg91_template_extra_test','msg91_template_condition','msg91_template_alert','msg91_template_otp','sms_from','call_provider','call_sid','call_token','call_from','rate_call_minute'].forEach(k=>{let el=$('set_'+k);body[k]=el?el.value:''});
+  let body={};['message_channel','default_talk_channel','whisper_command','whisper_model','piper_command','piper_model','whatsapp_provider','msg91_auth_key','msg91_whatsapp_number','msg91_template_language','msg91_wa_template_medicine','msg91_wa_template_followup','msg91_wa_template_report','msg91_wa_template_extra_test','msg91_wa_template_condition','msg91_wa_template_alert','msg91_wa_template_otp','sms_sid','sms_token','whatsapp_from','twilio_content_medicine','twilio_content_followup','twilio_content_report','twilio_content_extra_test','twilio_content_condition','twilio_content_alert','twilio_content_otp','rate_whatsapp','call_public_url','sms_provider','rate_sms','msg91_sender_id','msg91_template_medicine','msg91_template_followup','msg91_template_report','msg91_template_extra_test','msg91_template_condition','msg91_template_alert','msg91_template_otp','sms_from','call_provider','call_sid','call_token','call_from','rate_call_minute'].forEach(k=>{let el=$('set_'+k);body[k]=el?el.value:''});
   await api('/api/settings','POST',body);okbox('smsOk','Settings saved.');loadSettings();
 }
 async function testSms(){
