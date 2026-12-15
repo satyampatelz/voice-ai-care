@@ -116,6 +116,10 @@ def init_db():
       file_path TEXT, file_type TEXT, file_size INTEGER);
     CREATE TABLE IF NOT EXISTS auth_attempts(
       id INTEGER PRIMARY KEY AUTOINCREMENT, attempt_key TEXT, created_at TEXT);
+    CREATE TABLE IF NOT EXISTS visits(
+      id INTEGER PRIMARY KEY AUTOINCREMENT, hospital_pk INTEGER, patient_pk INTEGER,
+      patient_id TEXT, visit_date TEXT, outcome TEXT, next_followup_at TEXT,
+      note TEXT, created_by TEXT, created_at TEXT);
     """)
     # v2 column upgrades on old DBs (safe if already present)
     for stmt in ("ALTER TABLE alerts ADD COLUMN resolved INTEGER DEFAULT 0",
@@ -180,9 +184,26 @@ def init_db():
         "CREATE INDEX IF NOT EXISTS idx_staff_login ON staff(lower(staff_id))",
         "CREATE INDEX IF NOT EXISTS idx_otps_lookup ON otps(kind, hospital_pk, used, id)",
         "CREATE INDEX IF NOT EXISTS idx_auth_attempts ON auth_attempts(attempt_key, created_at)",
+        "CREATE INDEX IF NOT EXISTS idx_visits_hosp_date ON visits(hospital_pk, visit_date)",
+        "CREATE INDEX IF NOT EXISTS idx_visits_patient ON visits(patient_pk, id)",
     ):
         try: c.execute(stmt)
         except Exception: pass
+    # Purane followup_outcome se ek baar visit backfill. Idempotent:
+    # jis patient ka visit record hai, use dobara nahi banata.
+    try:
+        c.execute("""INSERT INTO visits(hospital_pk,patient_pk,patient_id,visit_date,
+                       outcome,next_followup_at,note,created_by,created_at)
+                     SELECT hospital_pk,id,patient_id,
+                            COALESCE(NULLIF(followup_outcome_at,''),created_at),
+                            followup_outcome,NULL,
+                            'Purana record (visit history se pehle)','System',
+                            COALESCE(NULLIF(followup_outcome_at,''),created_at)
+                     FROM patients
+                     WHERE followup_outcome IS NOT NULL AND followup_outcome<>''
+                       AND NOT EXISTS (SELECT 1 FROM visits WHERE visits.patient_pk=patients.id)""")
+    except Exception:
+        pass
     conn.commit()
     conn.close()
 
@@ -745,12 +766,22 @@ def monthly_report(conn, hid):
             msgs["failed"] += r["c"]
     return {
         "month": start[:7], "messages": msgs,
-        "followup_due": count("SELECT COUNT(*) c FROM patients WHERE hospital_pk=? "
-            "AND COALESCE(archived,0)=0 AND followup_at>=? AND followup_at<?", (hid, start, nxt)),
-        "followup_aaya": count("SELECT COUNT(*) c FROM patients WHERE hospital_pk=? "
-            "AND followup_outcome='Aaya' AND followup_outcome_at>=? AND followup_outcome_at<?", (hid, start, nxt)),
-        "followup_nahi_aaya": count("SELECT COUNT(*) c FROM patients WHERE hospital_pk=? "
-            "AND followup_outcome='Nahi aaya' AND followup_outcome_at>=? AND followup_outcome_at<?", (hid, start, nxt)),
+        # Follow-up paribhasha (doctor ko confuse na kare isliye saaf):
+        # aaya/nahi = is mahine visits table me mark hue outcome.
+        # due = is mahine hue visits + is mahine due pending follow-up
+        # (followup_at is mahine me aur aakhiri visit ke baad ka).
+        # Isse Aaya mark karke followup_at aage badhane par bhi is
+        # mahine ka due ghata nahi — visit gin liya jata hai.
+        "followup_aaya": count("SELECT COUNT(*) c FROM visits WHERE hospital_pk=? "
+            "AND outcome='Aaya' AND visit_date>=? AND visit_date<?", (hid, start, nxt)),
+        "followup_nahi_aaya": count("SELECT COUNT(*) c FROM visits WHERE hospital_pk=? "
+            "AND outcome='Nahi aaya' AND visit_date>=? AND visit_date<?", (hid, start, nxt)),
+        "followup_due": count("SELECT COUNT(*) c FROM visits WHERE hospital_pk=? "
+            "AND visit_date>=? AND visit_date<?", (hid, start, nxt))
+            + count("SELECT COUNT(*) c FROM patients p WHERE p.hospital_pk=? "
+            "AND COALESCE(p.archived,0)=0 AND p.followup_at>=? AND p.followup_at<? "
+            "AND p.followup_at > COALESCE((SELECT MAX(v.visit_date) FROM visits v "
+            "WHERE v.patient_pk=p.id), '')", (hid, start, nxt)),
         "reports_uploaded": count("SELECT COUNT(*) c FROM reports WHERE hospital_pk=? "
             "AND created_at>=? AND created_at<?", (hid, start, nxt)),
         "alerts": count("SELECT COUNT(*) c FROM alerts WHERE hospital_pk=? "
@@ -1498,7 +1529,7 @@ class Handler(BaseHTTPRequestHandler):
                 for i in range(6,-1,-1):
                     d = (today_d-timedelta(days=i)).isoformat()
                     chart.append({"day": d[5:], "count": counts.get(d, 0)})
-                pcols = "id,patient_id,name,age,gender,mobile,disease,language,followup_at,followup_outcome,messages_off"
+                pcols = "id,patient_id,name,age,gender,mobile,disease,language,followup_at,followup_days,followup_outcome,messages_off"
                 today_fu = [dict(r) for r in conn.execute(
                     f"SELECT {pcols} FROM patients WHERE hospital_pk=? AND COALESCE(archived,0)=0 "
                     "AND followup_at>=? AND followup_at<? ORDER BY followup_at LIMIT 50",
@@ -1506,7 +1537,8 @@ class Handler(BaseHTTPRequestHandler):
                 overdue_fu = [dict(r) for r in conn.execute(
                     f"SELECT {pcols} FROM patients WHERE hospital_pk=? AND COALESCE(archived,0)=0 "
                     "AND followup_at<? AND followup_at<>'' "
-                    "AND (followup_outcome IS NULL OR followup_outcome='') "
+                    "AND NOT EXISTS (SELECT 1 FROM visits v WHERE v.patient_pk=patients.id "
+                    "AND v.outcome='Aaya' AND substr(v.visit_date,1,10)>=substr(patients.followup_at,1,10)) "
                     "ORDER BY followup_at LIMIT 50", (hid, today))]
                 recent_reports = [dict(r) for r in conn.execute(
                     "SELECT r.id,r.patient_pk,r.patient_id,r.name,r.result,r.description,"
@@ -1560,8 +1592,12 @@ class Handler(BaseHTTPRequestHandler):
                     (hid,)).fetchall()
                 out = io.StringIO()
                 w = csv.writer(out)
+                visit_stats = {r["patient_pk"]: (r["c"], r["last_visit"]) for r in conn.execute(
+                    "SELECT patient_pk, COUNT(*) c, MAX(visit_date) last_visit FROM visits "
+                    "WHERE hospital_pk=? GROUP BY patient_pk", (hid,))}
                 w.writerow(["Patient ID","Name","Age","Gender","Mobile","Disease","Language",
                             "Medicine Times","Medicine End","Follow-up","Follow-up Outcome",
+                            "Total Visits","Last Visit",
                             "Consent","Messages Off","Created"])
                 for r in rows:
                     d = patient_dict(r)
@@ -1569,6 +1605,8 @@ class Handler(BaseHTTPRequestHandler):
                         d["patient_id"], d["name"], d["age"], d["gender"], d["mobile"],
                         d["disease"], d["language"], ", ".join(d["medicine_times"]),
                         d["medicine_end"], d["followup_at"], d.get("followup_outcome") or "",
+                        visit_stats.get(d["id"], (0, ""))[0],
+                        visit_stats.get(d["id"], (0, ""))[1] or "",
                         "Yes" if d["consent"] else "No",
                         "Yes" if d["messages_off"] else "No", d["created_at"])])
                 data = ("\ufeff" + out.getvalue()).encode("utf-8")
@@ -1642,6 +1680,7 @@ class Handler(BaseHTTPRequestHandler):
                     "summaries":[dict(r) for r in conn.execute("SELECT * FROM summaries WHERE patient_pk=? ORDER BY id DESC LIMIT 50",(ppk,))] if is_doctor else [],
                     "alerts":[dict(r) for r in conn.execute("SELECT * FROM alerts WHERE patient_pk=? ORDER BY id DESC LIMIT 50",(ppk,))] if is_doctor else [],
                     "reports":[dict(r) for r in conn.execute("SELECT * FROM reports WHERE patient_pk=? ORDER BY id DESC LIMIT 50",(ppk,))],
+                    "visits":[dict(r) for r in conn.execute("SELECT * FROM visits WHERE patient_pk=? AND hospital_pk=? ORDER BY id DESC LIMIT 100",(ppk,hid))],
                     "history":[dict(r) for r in conn.execute("SELECT * FROM activity WHERE hospital_pk=? AND (patient_pk=? OR patient_id=?) ORDER BY id DESC LIMIT 50",(hid,ppk,p["patient_id"]))]})
             if path == "/api/messages":
                 if not self.require_doctor(sess): return
@@ -1860,17 +1899,47 @@ class Handler(BaseHTTPRequestHandler):
                     invalidate_dashboard(hid)
                 elif m.group(2)=="followup-outcome":
                     if not self.require_doctor(sess): return
+                    if p["archived"]:
+                        return self.send_json({"error":"Patient archived hai. Pehle unarchive karein."},400)
                     raw = str(body.get("outcome") or "").strip().lower()
                     outcome = {"aaya":"Aaya","came":"Aaya","nahi aaya":"Nahi aaya",
-                               "nahi_aaya":"Nahi aaya","not_came":"Nahi aaya","":""}.get(raw)
+                               "nahi_aaya":"Nahi aaya","not_came":"Nahi aaya"}.get(raw)
                     if outcome is None:
                         return self.send_json({"error":"Outcome 'Aaya' ya 'Nahi aaya' hona chahiye."},400)
-                    conn.execute("UPDATE patients SET followup_outcome=?, followup_outcome_at=? WHERE id=?",
-                                 (outcome or None, now_iso() if outcome else None, ppk))
+                    next_days = _clean_int(body.get("next_followup_days"), 0)
+                    if next_days is None or not (0 <= next_days <= 365):
+                        return self.send_json({"error":"Agla follow-up din 0 se 365 ke beech hona chahiye."},400)
+                    note = str(body.get("note") or "").strip()
+                    if len(note) > 200:
+                        return self.send_json({"error":"Note is too long (max 200 characters)."},400)
+                    next_at = None
+                    if next_days > 0:
+                        next_at = (today_ist() + timedelta(days=next_days)).isoformat() + "T10:00"
+                    # Har outcome ek naya visit record — purana kabhi
+                    # overwrite nahi hota. Patient row par sirf latest
+                    # badge ke liye outcome rehta hai.
+                    conn.execute("""INSERT INTO visits(hospital_pk,patient_pk,patient_id,visit_date,
+                                      outcome,next_followup_at,note,created_by,created_at)
+                                    VALUES(?,?,?,?,?,?,?,?,?)""",
+                                 (hid, ppk, p["patient_id"], now_iso(), outcome,
+                                  next_at, note, who, now_iso()))
+                    visit_id = conn.execute("SELECT last_insert_rowid() r").fetchone()["r"]
+                    if next_at:
+                        conn.execute("UPDATE patients SET followup_outcome=?, followup_outcome_at=?, "
+                                     "followup_at=?, followup_days=? WHERE id=?",
+                                     (outcome, now_iso(), next_at, next_days, ppk))
+                        schedule_patient_auto(conn, ppk, replace_future=True)
+                    else:
+                        conn.execute("UPDATE patients SET followup_outcome=?, followup_outcome_at=? WHERE id=?",
+                                     (outcome, now_iso(), ppk))
                     log_activity(conn,hid,who,
-                                 f"Follow-up outcome for {p['patient_id']}: {outcome or 'cleared'}",
+                                 f"Follow-up outcome for {p['patient_id']}: {outcome}"
+                                 + (f", agla follow-up {next_at[:10]}" if next_at else ""),
                                  sess=sess,patient_pk=ppk,patient_id=p["patient_id"])
                     invalidate_dashboard(hid)
+                    conn.commit()
+                    return self.send_json({"ok":True,"visit_id":visit_id,
+                                           "outcome":outcome,"next_followup_at":next_at})
                 else:
                     test_name=str(body.get("test_name") or body.get("report_name") or "").strip()
                     if not test_name: return self.send_json({"error":"Test name is required (e.g. Blood Sugar)."},400)
@@ -2890,7 +2959,7 @@ body.light.inapp .sidetoggle{background:#fff;color:#6D28D9}
     </div>
     <div class="glass card"><span class="eyebrow">This Month</span><h3>Monthly Report — clinic ko fayda</h3>
       <div class="reportgrid" id="monthlyReport">—</div>
-      <p class="muted small">Follow-up aaya / nahi aaya wahi gina jata hai jo doctor ne mark kiya ho. Simulated messages alag dikhte hain — real nahi gine jate.</p>
+      <p class="muted small">Follow-up aaya / nahi aaya is mahine ke visit record se gina jata hai — har mark ek alag visit hai, purana mit-ta nahi. Due = is mahine hue visit + is mahine due pending follow-up. Simulated messages alag dikhte hain — real nahi gine jate.</p>
       <a class="btn small alt" href="/api/export/patients.csv">Download Patients (Excel/CSV)</a>
     </div>
     <div class="glass card"><span class="eyebrow">Today's List</span><h3>Messages Going Today</h3><div class="timeline" id="todayMsgs">—</div></div>
@@ -3275,10 +3344,16 @@ function countUp(el,val){let start=0;let t=setInterval(()=>{start+=Math.max(1,Ma
 function workRow(p){
   let outcome=p.followup_outcome?'<span class="badge '+(p.followup_outcome==='Aaya'?'green':'amber')+'">'+esc(p.followup_outcome)+'</span>':'';
   return '<div class="workrow"><div><button class="btn small alt" onclick="openPatient('+p.id+')">'+esc(p.patient_id)+'</button> <b>'+esc(p.name)+'</b> <span class="muted small">'+esc(p.disease||'')+' · '+esc((p.followup_at||'').replace('T',' '))+'</span> '+outcome+'</div>'
-    +'<div><button class="btn small green" onclick="markOutcome('+p.id+',\'Aaya\')">Aaya</button><button class="btn small alt" onclick="markOutcome('+p.id+',\'Nahi aaya\')">Nahi aaya</button></div></div>';
+    +'<div><button class="btn small green" onclick="markOutcome('+p.id+',\'Aaya\','+(p.followup_days||7)+')">Aaya</button><button class="btn small alt" onclick="markOutcome('+p.id+',\'Nahi aaya\','+(p.followup_days||7)+')">Nahi aaya</button></div></div>';
 }
-async function markOutcome(id,outcome){
-  try{await api('/api/patients/'+id+'/followup-outcome','POST',{outcome:outcome});
+async function markOutcome(id,outcome,defaultDays){
+  let msg=outcome==='Aaya'?'Agla follow-up kitne din baad? (0 = abhi nahi)'
+                          :'Kitne din baad dobara bulayein? (0 = overdue list me rakho)';
+  let ans=prompt(msg,String(outcome==='Aaya'?(defaultDays||7):0));
+  if(ans===null)return;
+  let days=parseInt(ans,10);
+  if(isNaN(days)||days<0||days>365){alert('Din 0 se 365 ke beech likhein.');return}
+  try{await api('/api/patients/'+id+'/followup-outcome','POST',{outcome:outcome,next_followup_days:days});
   if(CURPAT&&CURPAT.patient.id===id)openPatient(id);loadDash();}catch(e){alert(e.message)}
 }
 async function loadDash(){
@@ -3299,7 +3374,7 @@ async function loadDash(){
   if($('monthlyReport')&&d.monthly){let m=d.monthly;
     let cell=(v,label)=>'<div class="reportcell"><b>'+v+'</b><span>'+label+'</span></div>';
     $('monthlyReport').innerHTML=cell(m.followup_aaya,'Follow-up Aaya')+cell(m.followup_nahi_aaya,'Nahi Aaya')
-      +cell(m.followup_due,'Follow-up Due')+cell(m.reports_uploaded,'Reports Uploaded')
+      +cell(m.followup_due,'Follow-up Due (visit + pending)')+cell(m.reports_uploaded,'Reports Uploaded')
       +cell(m.messages.real,'Real Messages')+cell(m.messages.simulated,'Simulated Messages')
       +cell(m.messages.failed,'Failed Messages')+cell(m.calls,'Calls')+cell(m.alerts,'Red Alerts');
   }
@@ -3390,7 +3465,7 @@ function renderPatient(){
   $('patHeader').innerHTML='<div class="rowflex"><div class="avatar" style="width:72px;height:72px;font-size:26px">'+initials(p.name)+'</div><div style="flex:1;min-width:220px"><span class="eyebrow">Patient</span><h2 class="serif" style="margin:0 0 8px;font-size:34px;line-height:1.15">'+esc(p.name)+'</h2><span class="pid-label">'+esc(p.patient_id)+'</span> <span class="badge grey">'+esc(p.disease||'—')+'</span> <span class="badge">'+esc(p.language)+'</span> <span class="badge '+(p.consent?'green':'amber')+'">'+(p.consent?'Consent: Yes':'Consent: Not recorded')+'</span>'+(p.messages_off?' <span class="badge red">Messages OFF</span>':'')+(p.archived?' <span class="badge amber">Archived</span>':'')+'<div class="muted small" style="margin-top:8px">Age '+p.age+' · '+esc(p.gender)+' · Mobile '+esc(p.mobile)+'<br>Follow-up: '+esc((p.followup_at||'—').replace('T',' '))+'</div></div></div>'
   +'<div class="qstats"><div class="qstat"><b style="color:var(--teal)">'+((p.medicine_times||[]).length)+'</b><span>Medicine Times / Day</span></div><div class="qstat"><b style="color:#93C5FD">'+sentCount+'</b><span>Messages Sent</span></div><div class="qstat"><b style="color:#C084FC">'+CURPAT.calls.length+'</b><span>Calls Done</span></div><div class="qstat"><b style="color:var(--red)">'+activeAlerts+'</b><span>Active Alerts</span></div></div>'
   +'<div style="margin-top:18px">'+((ME&&ME.role!=='Doctor')?'':'<button class="btn violet" onclick="startCallFor('+p.id+')">Call Patient</button><button class="btn green" onclick="realCall('+p.id+')">Real Call</button><button class="btn" onclick="goSendMessage('+p.id+')">Send Message</button>')+'<button class="btn alt" onclick="CURTAB=\'edit\';renderPatient()">Edit</button><button class="btn alt" onclick="printPatient()">Print Summary</button>'+((ME&&ME.role!=='Doctor')?'':(p.messages_off?'<button class="btn green" onclick="resumeAll('+p.id+')">Resume Messages</button>':'<button class="btn red" onclick="stopAll('+p.id+')">Stop All Messages</button>')+(p.archived?'<button class="btn green" onclick="archivePatient('+p.id+',false)">Unarchive</button>':'<button class="btn alt" onclick="archivePatient('+p.id+',true)">Archive Patient</button>'))+'</div>'
-  +((ME&&ME.role!=='Doctor')?'':'<div style="margin-top:10px"><span class="muted small">Follow-up outcome: </span>'+(p.followup_outcome?'<span class="badge '+(p.followup_outcome==='Aaya'?'green':'amber')+'">'+esc(p.followup_outcome)+'</span> ':'')+'<button class="btn small green" onclick="markOutcome('+p.id+',\'Aaya\')">Aaya</button><button class="btn small alt" onclick="markOutcome('+p.id+',\'Nahi aaya\')">Nahi aaya</button></div>');
+  +((ME&&ME.role!=='Doctor')?'':'<div style="margin-top:10px"><span class="muted small">Follow-up outcome: </span>'+(p.followup_outcome?'<span class="badge '+(p.followup_outcome==='Aaya'?'green':'amber')+'">'+esc(p.followup_outcome)+'</span> ':'')+'<button class="btn small green" onclick="markOutcome('+p.id+',\'Aaya\','+(p.followup_days||7)+')">Aaya</button><button class="btn small alt" onclick="markOutcome('+p.id+',\'Nahi aaya\','+(p.followup_days||7)+')">Nahi aaya</button></div>');
   let tabs=(ME&&ME.role!=='Doctor')?[['overview','Overview'],['medicine','Medicine'],['reports','Test Results'],['history','History'],['edit','Edit']]:[['overview','Overview'],['medicine','Medicine'],['messages','Messages'],['calls','Calls'],['reports','Test Results'],['history','History'],['edit','Edit']]; if(!tabs.some(t=>t[0]===CURTAB))CURTAB='overview';
   $('patTabs').innerHTML=tabs.map(t=>'<div class="ptab '+(CURTAB===t[0]?'on':'')+'" onclick="CURTAB=\''+t[0]+'\';renderPatient()">'+t[1]+'</div>').join('');
   let b=$('patTabBody');
@@ -3415,7 +3490,8 @@ function renderPatient(){
   } else if(CURTAB==='reports'){
     b.innerHTML='<div class="glass card"><span class="eyebrow">Test Results</span><h3>Test Results — this patient</h3>'+(CURPAT.reports.length?CURPAT.reports.map(r=>'<div class="titem"><b>'+esc(r.name)+'</b>'+(r.description?'<br>'+esc(r.description):'')+(r.result?'<br>Result: '+esc(r.result):'')+(r.file_name?'<br><small class="muted">File: '+esc(r.file_name)+'</small>':'')+(r.file_path?'<br><a href="/api/reports/'+r.id+'/file" target="_blank" rel="noopener">Open Report</a>':'')+'<br><small class="muted">Uploaded by '+esc(r.created_by==='Doctor'?'Doctor':((r.created_by||'')+(r.staff_id?' ('+r.staff_id+(r.role?', '+r.role:'')+')':(r.role?' ('+r.role+')':''))))+' — '+esc((r.created_at||'').replace('T',' '))+'</small></div>').join(''):(p.report_name?'<div class="titem"><b>'+esc(p.report_name)+'</b></div>':'<div class="empty"><b>No test results yet</b>Upload the first test result below — a Report Ready message is scheduled automatically.</div>'))+'<h4>Upload Test Result</h4><label>Test Name</label><input id="repTest" placeholder="e.g. Blood Sugar, X-Ray"><label>Description — what is this report? (required)</label><input id="repDesc" placeholder="What is this report? e.g. Blood Sugar report, Chest X-Ray report"><label>Result</label><input id="repResult" placeholder="e.g. Fasting 118 mg/dL"><label>Report Photo / PDF (optional, max 8 MB)</label><input id="repFile" type="file" accept="image/jpeg,image/png,image/webp,application/pdf"><div class="err" id="repErr"></div><button class="btn small" onclick="addReport('+p.id+')">Upload Test Result (auto Report Ready message)</button></div>';
   } else if(CURTAB==='history'){
-    b.innerHTML='<div class="glass card"><span class="eyebrow">History</span><h3>Change History — this patient</h3>'+((CURPAT.history||[]).length?CURPAT.history.map(a=>'<div class="titem"><b>'+esc(a.what)+'</b><br><small class="muted">Changed by '+esc(actorLabel(a))+' — '+esc((a.created_at||'').replace('T',' '))+'</small></div>').join(''):'<div class="empty"><b>No changes yet</b>Report uploads and edits for this patient will appear here with who made them.</div>')+'</div>';
+    b.innerHTML='<div class="glass card"><span class="eyebrow">Visits</span><h3>Visit History — har follow-up ka record</h3>'+((CURPAT.visits||[]).length?CURPAT.visits.map(v=>'<div class="titem"><span class="badge '+(v.outcome==='Aaya'?'green':'amber')+'">'+esc(v.outcome)+'</span> <b>'+esc((v.visit_date||'').replace('T',' '))+'</b>'+(v.next_followup_at?'<br><small class="muted">Agla follow-up: '+esc(v.next_followup_at.replace('T',' '))+'</small>':'')+(v.note?'<br>'+esc(v.note):'')+'<br><small class="muted">Mark kiya: '+esc(v.created_by||'—')+'</small></div>').join(''):'<div class="empty"><b>No visits yet</b>Follow-up par Aaya / Nahi aaya mark karte hi yahan record ban jayega.</div>')+'</div>'
+    +'<div class="glass card"><span class="eyebrow">History</span><h3>Change History — this patient</h3>'+((CURPAT.history||[]).length?CURPAT.history.map(a=>'<div class="titem"><b>'+esc(a.what)+'</b><br><small class="muted">Changed by '+esc(actorLabel(a))+' — '+esc((a.created_at||'').replace('T',' '))+'</small></div>').join(''):'<div class="empty"><b>No changes yet</b>Report uploads and edits for this patient will appear here with who made them.</div>')+'</div>';
   } else if(CURTAB==='edit'){
     b.innerHTML='<div class="glass card"><h3>Edit Patient</h3><div class="fgrid">'
     +fld('e_name','Name',p.name)+fld('e_age','Age',p.age,'number')
