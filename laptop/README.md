@@ -1,6 +1,5 @@
 # Voice AI Care
 
-
 **Live links:**
 - https://voiceaicare.duckdns.org
 - https://130-210-38-251.sslip.io
@@ -14,9 +13,15 @@
 **More docs:** [Security](SECURITY.md) ·
 [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md) ·
 [Deployment & backup](docs/DEPLOYMENT_AND_BACKUP.md)
-Patient care messages **and voice calls** for small hospitals and clinics. Staff add a patient, and the system sends medicine reminders, follow-up messages, report-ready messages and extra-test messages — plus Hindi voice calls that ask fixed questions. The nurse only sees a red alert when something is wrong — a helper, not a burden.
 
 ## Security and reliability update
+
+- **Many users at once** — connection queue, SQLite WAL mode, homepage gzip (128 KB → ~33 KB) and a short dashboard cache; local load test passes 500/500 homepage, 300/300 dashboard and 200/200 patient adds at the same time.
+- **Staff login OFF means OFF now** — turning a staff login OFF, or resetting a staff password, immediately ends that staff member's live sessions too.
+- **No more crash on wrong typing** — age, mobile, medicine time, follow-up days and similar fields are checked on the server with a clear message (for example "Age must be a number between 0 and 150") instead of a server error or nonsense data.
+- **Login protection cannot be spoofed** — forwarded-IP headers are trusted only from the local HTTPS proxy, so rate limits cannot be bypassed by faking an IP header.
+- **Stuck messages recover** — a message interrupted mid-send is picked up again by the scheduler instead of staying stuck forever.
+- **Private data stays private** — API responses are marked no-store and every response carries browser security headers.
 
 - **Safer passwords** — doctor and staff passwords are stored with PBKDF2 hashing. Older saved passwords are upgraded automatically after a successful login.
 - **Safer OTP** — forgot-password OTP is 6 digits, expires in 10 minutes, allows limited attempts, and is sent only by SMS to the hospital mobile when Twilio SMS is connected. OTP is never shown on screen.
@@ -40,6 +45,7 @@ Patient care messages **and voice calls** for small hospitals and clinics. Staff
 - **Clickable dashboard strip** — the moving text under the hospital name is now clickable (Medicine Reminders → Messages, Follow-up Care → Patients, Report/Red Alerts → Alerts, Voice Calls → Calls) and pauses when you hover it.
 - **Create Account feedback** — after creating an account you now see a clear green "Account created successfully!" message right at the form, the form clears, your Hospital ID is filled into Doctor Login automatically and the password box is focused. Errors scroll into view too.
 
+Patient care messages **and voice calls** for small hospitals and clinics. Staff add a patient, and the system sends medicine reminders, follow-up messages, report-ready messages and extra-test messages — plus Hindi voice calls that ask fixed questions. The nurse only sees a red alert when something is wrong — a helper, not a burden.
 
 ## Design v3 (big premium editorial upgrade)
 

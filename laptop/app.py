@@ -141,7 +141,8 @@ def init_db():
                  "ALTER TABLE sessions ADD COLUMN expires_at TEXT",
                  "ALTER TABLE otps ADD COLUMN hospital_pk INTEGER",
                  "ALTER TABLE otps ADD COLUMN expires_at TEXT",
-                 "ALTER TABLE otps ADD COLUMN attempts INTEGER DEFAULT 0"):
+                 "ALTER TABLE otps ADD COLUMN attempts INTEGER DEFAULT 0",
+                 "ALTER TABLE messages ADD COLUMN claimed_at TEXT"):
         try: c.execute(stmt)
         except Exception: pass
     # Indexes for the hot paths (dashboard counts, patient search,
@@ -302,6 +303,119 @@ def password_ok(pw):
 SERIOUS_WORDS = ["bukhar","fever","dard","pain","saans","breath","bleeding","khoon",
                  "ulti","vomit","chakkar","dizzy","behosh","unconscious","seene","chest","tez","severe"]
 
+def first_name(name):
+    parts = (name or "").strip().split()
+    return parts[0] if parts else "Patient"
+
+def valid_mobile(value):
+    """Empty is allowed (mobile is optional in the forms); if given it
+    must look like a real number: 10-15 digits, optional leading +."""
+    v = re.sub(r"[\s-]", "", str(value or "").strip())
+    return v == "" or re.fullmatch(r"\+?\d{10,15}", v) is not None
+
+def valid_email(value):
+    v = str(value or "").strip()
+    return v == "" or re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", v) is not None
+
+def _clean_int(value, default=None):
+    if isinstance(value, bool):
+        return None
+    if value is None or value == "":
+        return default
+    try:
+        if isinstance(value, float) and not value.is_integer():
+            return None
+        return int(str(value).strip())
+    except Exception:
+        return None
+
+def validate_patient(body):
+    """Validate patient add/edit input. Returns (clean, error).
+    Friendly 400 errors instead of 500s or nonsense data (age -5,
+    medicine time 99:99) reaching the database."""
+    name = str(body.get("name") or "").strip()
+    if not name:
+        return None, "Patient name is required."
+    if len(name) > 100:
+        return None, "Patient name is too long (max 100 characters)."
+    age = _clean_int(body.get("age"), 0)
+    if age is None or not (0 <= age <= 150):
+        return None, "Age must be a number between 0 and 150."
+    gender_raw = str(body.get("gender") or "O").strip().upper()
+    gender = {"M": "M", "MALE": "M", "F": "F", "FEMALE": "F",
+              "O": "O", "OTHER": "O"}.get(gender_raw)
+    if not gender:
+        return None, "Gender must be M, F or O."
+    mobile = str(body.get("mobile") or "").strip()
+    if not valid_mobile(mobile):
+        return None, "Mobile number looks wrong. Use 10 digits (or +91 and 10 digits)."
+    times_raw = body.get("medicine_times") or []
+    if not isinstance(times_raw, list):
+        return None, "Medicine times must be a list of times."
+    times = []
+    for t in times_raw:
+        t = str(t or "").strip()
+        if not t:
+            continue
+        m = re.fullmatch(r"(\d{1,2}):(\d{2})", t)
+        if not m or int(m.group(1)) > 23 or int(m.group(2)) > 59:
+            return None, f"Medicine time '{t}' is not a valid time."
+        t = f"{int(m.group(1)):02d}:{m.group(2)}"
+        if t not in times:
+            times.append(t)
+    if len(times) > 3:
+        return None, "Maximum 3 medicine times a day."
+    medicine_end = str(body.get("medicine_end") or "").strip()
+    if medicine_end:
+        try:
+            date.fromisoformat(medicine_end[:10])
+            medicine_end = medicine_end[:10]
+        except Exception:
+            return None, "Medicine end date is not a valid date."
+    followup_days = _clean_int(body.get("followup_days"), 7)
+    if followup_days is None or not (1 <= followup_days <= 365):
+        return None, "Follow-up days must be between 1 and 365."
+    followup_at = str(body.get("followup_at") or "").strip()
+    if followup_at and parse_dt(followup_at) is None:
+        return None, "Follow-up date/time is not valid."
+    clean = {"name": name, "age": age, "gender": gender, "mobile": mobile,
+             "medicine_times": sorted(times), "medicine_end": medicine_end,
+             "followup_days": followup_days, "followup_at": followup_at}
+    for field, limit, default in (("disease", 100, ""), ("language", 30, "Hindi"),
+                                  ("weight", 20, ""), ("height", 20, ""),
+                                  ("address", 300, ""), ("report_name", 200, "")):
+        value = str(body.get(field) or "").strip()
+        if len(value) > limit:
+            return None, f"{field.replace('_', ' ').title()} is too long (max {limit} characters)."
+        clean[field] = value or default
+    return clean, None
+
+def forwarded_client_ip(peer, forwarded_for):
+    """Trust X-Forwarded-For only when the direct peer is loopback
+    (Caddy on the same server). Direct clients could otherwise spoof
+    the header and bypass login rate limits. Behind Caddy, the LAST
+    entry is the address Caddy itself saw."""
+    if peer in ("127.0.0.1", "::1") and forwarded_for:
+        parts = [x.strip() for x in str(forwarded_for).split(",") if x.strip()]
+        if parts:
+            return parts[-1]
+    return peer or "unknown"
+
+def forwarded_proto_is_https(peer, forwarded_proto):
+    return peer in ("127.0.0.1", "::1") and str(forwarded_proto or "").lower() == "https"
+
+def find_hospital_for_forgot(conn, ident):
+    """Exact Hospital ID wins. A mobile/email shared by more than one
+    hospital is ambiguous — never reset the wrong hospital; the user
+    can use their Hospital ID instead."""
+    exact = conn.execute("SELECT * FROM hospitals WHERE hospital_id=?", (ident,)).fetchone()
+    if exact:
+        return exact
+    matches = conn.execute(
+        "SELECT * FROM hospitals WHERE lower(mobile)=? OR lower(email)=?",
+        (ident, ident)).fetchall()
+    return matches[0] if len(matches) == 1 else None
+
 def get_settings(conn, hid):
     out = {}
     for r in conn.execute("SELECT key,value FROM settings WHERE hospital_pk=?", (hid,)):
@@ -393,7 +507,7 @@ def schedule_patient_auto(conn, patient_pk, replace_future=False):
           AND type IN ('Medicine Reminder','Follow-up') AND scheduled_at>?""", (patient_pk, now_iso()))
     h = conn.execute("SELECT name FROM hospitals WHERE id=?", (p["hospital_pk"],)).fetchone()
     hospital_name = h["name"] if h else "Your Hospital"
-    first = (p["name"] or "Patient").split()[0]
+    first = first_name(p["name"])
     try:
         times = json.loads(p["medicine_times"] or "[]")
     except Exception:
@@ -410,6 +524,18 @@ def schedule_patient_auto(conn, patient_pk, replace_future=False):
 def process_due_messages():
     conn = db()
     try:
+        # Recover messages stuck in 'Sending' (server stopped mid-send).
+        # Without this they would never be sent or retried.
+        stale_before = (now_dt() - timedelta(minutes=10)).isoformat(timespec="seconds")
+        conn.execute("""UPDATE messages SET status='Failed (Real SMS)',
+              last_error='Send interrupted too many times', claimed_at=NULL
+            WHERE status='Sending' AND COALESCE(attempts,0)>=5
+              AND (claimed_at IS NULL OR claimed_at<?)""", (stale_before,))
+        conn.execute("""UPDATE messages SET status='Scheduled', claimed_at=NULL,
+              last_error='Recovered after interrupted send'
+            WHERE status='Sending' AND COALESCE(attempts,0)<5
+              AND (claimed_at IS NULL OR claimed_at<?)""", (stale_before,))
+        conn.commit()
         rows = conn.execute("""SELECT m.*, p.name AS patient_name, p.mobile AS patient_mobile,
               p.messages_off AS patient_messages_off, p.consent AS patient_consent,
               p.medicine_times AS patient_medicine_times, p.medicine_end AS patient_medicine_end,
@@ -418,12 +544,12 @@ def process_due_messages():
             WHERE m.status='Scheduled' AND m.scheduled_at<=?
             ORDER BY m.scheduled_at, m.id LIMIT 50""", (now_iso(),)).fetchall()
         for row in rows:
-            claimed = conn.execute("UPDATE messages SET status='Sending', attempts=COALESCE(attempts,0)+1 WHERE id=? AND status='Scheduled'", (row["id"],))
+            claimed = conn.execute("UPDATE messages SET status='Sending', claimed_at=?, attempts=COALESCE(attempts,0)+1 WHERE id=? AND status='Scheduled'", (now_iso(), row["id"]))
             conn.commit()
             if claimed.rowcount != 1:
                 continue
             if row["patient_messages_off"] or not row["patient_consent"]:
-                conn.execute("UPDATE messages SET status='Stopped', last_error=? WHERE id=?",
+                conn.execute("UPDATE messages SET status='Stopped', claimed_at=NULL, last_error=? WHERE id=?",
                              ("Patient messages are OFF or consent is not recorded", row["id"]))
                 conn.commit()
                 continue
@@ -435,7 +561,7 @@ def process_due_messages():
                 status = "Sent (Simulated)"
             else:
                 status = "Failed (Real SMS)"
-            conn.execute("UPDATE messages SET status=?, sent_at=?, last_error=? WHERE id=?",
+            conn.execute("UPDATE messages SET status=?, sent_at=?, claimed_at=NULL, last_error=? WHERE id=?",
                          (status, now_iso(), detail, row["id"]))
             if row["automatic"] and row["type"] == "Medicine Reminder" and status != "Failed (Real SMS)":
                 p = conn.execute("SELECT * FROM patients WHERE id=?", (row["patient_pk"],)).fetchone()
@@ -470,7 +596,15 @@ def backup_status():
             "modified_at": datetime.fromtimestamp(os.path.getmtime(path), IST).replace(tzinfo=None).isoformat(timespec="seconds"),
             "size_bytes": os.path.getsize(path)}
 
+_BACKUP_LOCK = threading.Lock()
+
 def make_backup(force=False):
+    # One backup at a time: the daily loop and the Settings button use
+    # the same temp files and must not collide.
+    with _BACKUP_LOCK:
+        return _make_backup_locked(force)
+
+def _make_backup_locked(force=False):
     os.makedirs(BACKUP_DIR, exist_ok=True)
     os.makedirs(UPLOAD_DIR, exist_ok=True)
     today = today_ist().isoformat()
@@ -547,6 +681,11 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args): pass
     def _wants_gzip(self):
         return "gzip" in (self.headers.get("Accept-Encoding") or "").lower()
+    def _security_headers(self):
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "same-origin")
+        self.send_header("Permissions-Policy", "microphone=(self), camera=(self), geolocation=()")
     def send_bytes(self, data, content_type, code=200, cache_control=None,
                    etag=None, cookie=None, extra_headers=None, pre_gzipped=None):
         self._sent = True
@@ -554,6 +693,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_response(304)
             self.send_header("ETag", etag)
             if cache_control: self.send_header("Cache-Control", cache_control)
+            self._security_headers()
             self.send_header("Content-Length", "0")
             self.end_headers()
             return
@@ -571,6 +711,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Encoding", encoding)
             self.send_header("Vary", "Accept-Encoding")
         if cookie: self.send_header("Set-Cookie", cookie)
+        self._security_headers()
         for k, v in (extra_headers or []):
             self.send_header(k, v)
         self.send_header("Content-Length", str(len(body)))
@@ -578,22 +719,34 @@ class Handler(BaseHTTPRequestHandler):
         if self.command != "HEAD":
             self.wfile.write(body)
     def send_json(self, obj, code=200, cookie=None):
+        # API data (patients, settings) must never be cached.
         self.send_bytes(json.dumps(obj).encode(),
-                        "application/json; charset=utf-8", code, cookie=cookie)
+                        "application/json; charset=utf-8", code,
+                        cache_control="no-store", cookie=cookie)
     def read_json(self):
+        self._json_error = None
         try:
             n = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             self.close_connection = True
+            self._json_error = (400, "Request could not be read. Please try again.")
             return {}
         if n <= 0:
             return {}
         if n > 12 * 1024 * 1024:
             # Body left unread -> cannot reuse this connection.
             self.close_connection = True
+            self._json_error = (413, "File/request is too large (max 12 MB).")
             return {}
-        try: return json.loads(self.rfile.read(n).decode("utf-8"))
-        except Exception: return {}
+        try:
+            body = json.loads(self.rfile.read(n).decode("utf-8"))
+        except Exception:
+            self._json_error = (400, "Request could not be read. Please try again.")
+            return {}
+        if not isinstance(body, dict):
+            self._json_error = (400, "Request could not be read. Please try again.")
+            return {}
+        return body
     def _guard(self, fn):
         """Never drop a connection silently: locked DB -> clean 503,
         other errors -> clean 500 JSON (if nothing sent yet)."""
@@ -620,10 +773,11 @@ class Handler(BaseHTTPRequestHandler):
                 except Exception:
                     pass
     def client_ip(self):
-        forwarded = (self.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
-        return forwarded or (self.client_address[0] if self.client_address else "unknown")
+        peer = self.client_address[0] if self.client_address else "unknown"
+        return forwarded_client_ip(peer, self.headers.get("X-Forwarded-For"))
     def is_https(self):
-        return (self.headers.get("X-Forwarded-Proto") or "").lower() == "https"
+        peer = self.client_address[0] if self.client_address else ""
+        return forwarded_proto_is_https(peer, self.headers.get("X-Forwarded-Proto"))
     def session(self, conn):
         raw = self.headers.get("Cookie") or ""
         ck = SimpleCookie(); ck.load(raw)
@@ -708,7 +862,7 @@ class Handler(BaseHTTPRequestHandler):
                 with _DASHBOARD_LOCK:
                     hit = _DASHBOARD_CACHE.get(hid)
                 if hit and time.monotonic() - hit[0] < 2:
-                    return self.send_bytes(hit[1], "application/json; charset=utf-8")
+                    return self.send_bytes(hit[1], "application/json; charset=utf-8", cache_control="no-store")
                 # Range comparisons (>= today, < tomorrow) instead of
                 # substr(col,1,10)=today so the indexes are actually used.
                 today_d = today_ist()
@@ -737,7 +891,7 @@ class Handler(BaseHTTPRequestHandler):
                     "patients_total":conn.execute("SELECT COUNT(*) c FROM patients WHERE hospital_pk=?", (hid,)).fetchone()["c"]}).encode()
                 with _DASHBOARD_LOCK:
                     _DASHBOARD_CACHE[hid] = (time.monotonic(), payload)
-                return self.send_bytes(payload, "application/json; charset=utf-8")
+                return self.send_bytes(payload, "application/json; charset=utf-8", cache_control="no-store")
             if path == "/api/patients":
                 q = (parse_qs(parsed.query).get("search",[""])[0] or "").strip()
                 # Staff see patients ONLY through search — no full list without a query.
@@ -756,10 +910,10 @@ class Handler(BaseHTTPRequestHandler):
                         like = "%" + w.replace("%", "").replace("_", "") + "%"
                         params += [like, like, like, like]
                     rows = conn.execute(
-                        f"SELECT * FROM patients WHERE hospital_pk=? AND {cond} ORDER BY id DESC",
+                        f"SELECT * FROM patients WHERE hospital_pk=? AND {cond} ORDER BY id DESC LIMIT 200",
                         params).fetchall()
                 else:
-                    rows = conn.execute("SELECT * FROM patients WHERE hospital_pk=? ORDER BY id DESC",(hid,)).fetchall()
+                    rows = conn.execute("SELECT * FROM patients WHERE hospital_pk=? ORDER BY id DESC LIMIT 2000",(hid,)).fetchall()
                 return self.send_json({"patients":[patient_dict(r) for r in rows]})
             m = re.match(r"/api/reports/(\d+)/file$", path)
             if m:
@@ -778,8 +932,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_bytes(data,
                     report["file_type"] or mimetypes.guess_type(fpath)[0] or "application/octet-stream",
                     cache_control="private, no-store",
-                    extra_headers=[("Content-Disposition", f'inline; filename="{safe_name}"'),
-                                   ("X-Content-Type-Options", "nosniff")])
+                    extra_headers=[("Content-Disposition", f'inline; filename="{safe_name}"')])
             m = re.match(r"/api/patients/(\d+)$", path)
             if m:
                 ppk=int(m.group(1))
@@ -827,7 +980,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self): self._guard(self._post)
     def _post(self):
-        path = urlparse(self.path).path; body = self.read_json(); conn = db()
+        path = urlparse(self.path).path; body = self.read_json()
+        if self._json_error:
+            return self.send_json({"error": self._json_error[1]}, self._json_error[0])
+        conn = db()
         try:
             if path == "/api/login/doctor":
                 hospital_id = (body.get("hospital_id") or "").strip().lower()
@@ -865,15 +1021,25 @@ class Handler(BaseHTTPRequestHandler):
                 log_activity(conn,s["hospital_pk"],s["name"],f"Staff logged in ({s['role']})",sess={"who":s["name"],"role":s["role"],"staff_id":s["staff_id"]}); conn.commit()
                 return self.send_json({"ok":True,"role":s["role"]},cookie=cookie)
             if path == "/api/register":
-                name=(body.get("name") or "").strip(); hid_str=(body.get("hospital_id") or "").strip().lower()
+                if rate_limited(conn, f"register:{self.client_ip()}", 10, 60):
+                    return self.send_json({"error":"Too many new accounts from here. Wait 1 hour and try again."},429)
+                name=str(body.get("name") or "").strip(); hid_str=str(body.get("hospital_id") or "").strip().lower()
                 if not name or not hid_str: return self.send_json({"error":"Hospital Name and Unique Hospital ID are required."},400)
-                if not re.fullmatch(r"[a-z0-9_]+", hid_str): return self.send_json({"error":"Hospital ID must be small letters, numbers or underscore only."},400)
+                if len(name) > 120: return self.send_json({"error":"Hospital name is too long (max 120 characters)."},400)
+                if not re.fullmatch(r"[a-z0-9_]{3,40}", hid_str): return self.send_json({"error":"Hospital ID must be 3-40 small letters, numbers or underscore only."},400)
+                address=str(body.get("address") or "").strip()
+                mobile=str(body.get("mobile") or "").strip()
+                email=str(body.get("email") or "").strip()
+                if len(address) > 300: return self.send_json({"error":"Address is too long (max 300 characters)."},400)
+                if not valid_mobile(mobile): return self.send_json({"error":"Mobile number looks wrong. Use 10 digits (or +91 and 10 digits)."},400)
+                if not valid_email(email): return self.send_json({"error":"Email looks wrong. Check it and try again."},400)
                 err = password_ok(body.get("password") or "")
                 if err: return self.send_json({"error":err},400)
                 if conn.execute("SELECT 1 FROM hospitals WHERE hospital_id=?", (hid_str,)).fetchone():
                     return self.send_json({"error":"This Hospital ID is already taken. Choose another."},400)
                 conn.execute("INSERT INTO hospitals(hospital_id,name,address,mobile,email,password) VALUES(?,?,?,?,?,?)",
-                    (hid_str,name,body.get("address") or "",body.get("mobile") or "",body.get("email") or "",hash_password(body.get("password") or "")))
+                    (hid_str,name,address,mobile,email,hash_password(body.get("password") or "")))
+                record_attempt(conn, f"register:{self.client_ip()}")
                 conn.commit(); return self.send_json({"ok":True})
             if path == "/api/forgot/request":
                 ident=(body.get("identifier") or "").strip().lower()
@@ -881,7 +1047,7 @@ class Handler(BaseHTTPRequestHandler):
                 if rate_limited(conn, attempt_key, 3, 60):
                     return self.send_json({"error":"Too many OTP requests. Wait 1 hour and try again."},429)
                 record_attempt(conn, attempt_key)
-                h = conn.execute("SELECT * FROM hospitals WHERE lower(mobile)=? OR lower(email)=? OR hospital_id=?", (ident,ident,ident)).fetchone()
+                h = find_hospital_for_forgot(conn, ident)
                 if h and h["mobile"]:
                     settings = get_settings(conn, h["id"])
                     if settings.get("sms_sid") and settings.get("sms_token") and settings.get("sms_from"):
@@ -895,7 +1061,7 @@ class Handler(BaseHTTPRequestHandler):
                 ident=(body.get("identifier") or "").strip().lower()
                 err = password_ok(body.get("new_password") or "")
                 if err: return self.send_json({"error":err},400)
-                h = conn.execute("SELECT * FROM hospitals WHERE lower(mobile)=? OR lower(email)=? OR hospital_id=?", (ident,ident,ident)).fetchone()
+                h = find_hospital_for_forgot(conn, ident)
                 if not h or not check_otp(conn, "forgot", h["id"], body.get("otp") or ""):
                     return self.send_json({"error":"Wrong or expired OTP. Please request a new OTP and try again."},401)
                 conn.execute("UPDATE hospitals SET password=? WHERE id=?", (hash_password(body.get("new_password") or ""),h["id"]))
@@ -910,27 +1076,26 @@ class Handler(BaseHTTPRequestHandler):
             hid = sess["hospital_pk"]; who = sess["who"]
             if path == "/api/patients":
                 if sess["role"]!="Doctor": return self.send_json({"error":"Doctor only"},403)
-                name=(body.get("name") or "").strip()
-                if not name: return self.send_json({"error":"Patient name is required."},400)
                 if not body.get("consent"): return self.send_json({"error":"Please tick: Patient agreed to receive AI messages."},400)
-                age=body.get("age") or 0; gender=(body.get("gender") or "O").upper()[:1]
+                clean, err = validate_patient(body)
+                if err: return self.send_json({"error":err},400)
+                name, age, gender = clean["name"], clean["age"], clean["gender"]
+                days = clean["followup_days"]
+                fu = clean["followup_at"] or (now_dt()+timedelta(days=days)).strftime("%Y-%m-%dT10:00")
                 # Take the write lock up front: concurrent adds queue
                 # inside SQLite (busy_timeout) instead of failing midway.
                 conn.execute("BEGIN IMMEDIATE")
                 pid = make_patient_id(conn,hid,name,age,gender)
-                days = int(body.get("followup_days") or 7)
-                fu = body.get("followup_at") or (now_dt()+timedelta(days=days)).strftime("%Y-%m-%dT10:00")
-                times = [t for t in (body.get("medicine_times") or []) if t][:3]
                 conn.execute("""INSERT INTO patients(hospital_pk,patient_id,name,age,gender,mobile,disease,medicine_times,medicine_end,
                   language,followup_days,followup_at,weight,height,address,consent,report_name,created_by,created_at)
                   VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,?,?,?)""",
-                  (hid,pid,name,int(age),gender,body.get("mobile") or "",body.get("disease") or "",json.dumps(times),
-                   body.get("medicine_end") or "",body.get("language") or "Hindi",days,fu,body.get("weight") or "",
-                   body.get("height") or "",body.get("address") or "",body.get("report_name") or "",who,now_iso()))
+                  (hid,pid,name,age,gender,clean["mobile"],clean["disease"],json.dumps(clean["medicine_times"]),
+                   clean["medicine_end"],clean["language"],days,fu,clean["weight"],
+                   clean["height"],clean["address"],clean["report_name"],who,now_iso()))
                 ppk = conn.execute("SELECT last_insert_rowid() r").fetchone()["r"]
-                if body.get("report_name"):
+                if clean["report_name"]:
                     conn.execute("INSERT INTO reports(hospital_pk,patient_pk,patient_id,name,created_by,created_at) VALUES(?,?,?,?,?,?)",
-                                 (hid,ppk,pid,body.get("report_name"),who,now_iso()))
+                                 (hid,ppk,pid,clean["report_name"],who,now_iso()))
                 schedule_patient_auto(conn, ppk)
                 log_activity(conn,hid,who,f"Added patient {name} ({pid})",sess=sess,patient_pk=ppk,patient_id=pid); conn.commit()
                 return self.send_json({"ok":True,"patient_id":pid,"id":ppk})
@@ -944,11 +1109,14 @@ class Handler(BaseHTTPRequestHandler):
                     conn.execute("UPDATE messages SET status='Stopped' WHERE patient_pk=? AND status='Scheduled'", (ppk,))
                     log_activity(conn,hid,who,f"Stopped all messages for {p['patient_id']}",sess=sess,patient_pk=ppk,patient_id=p["patient_id"])
                 else:
-                    test_name=(body.get("test_name") or body.get("report_name") or "").strip()
+                    test_name=str(body.get("test_name") or body.get("report_name") or "").strip()
                     if not test_name: return self.send_json({"error":"Test name is required (e.g. Blood Sugar)."},400)
-                    description=(body.get("description") or "").strip()
+                    if len(test_name) > 100: return self.send_json({"error":"Test name is too long (max 100 characters)."},400)
+                    description=str(body.get("description") or "").strip()
                     if not description: return self.send_json({"error":"Description is required — write what this report is (e.g. Blood Sugar report, Chest X-Ray report)."},400)
-                    result=(body.get("result") or "").strip()
+                    if len(description) > 500: return self.send_json({"error":"Description is too long (max 500 characters)."},400)
+                    result=str(body.get("result") or "").strip()
+                    if len(result) > 500: return self.send_json({"error":"Result is too long (max 500 characters)."},400)
                     file_name=os.path.basename((body.get("file_name") or "").strip())
                     file_data=(body.get("file_data") or "").strip()
                     file_path=""; file_type=""; file_size=0
@@ -984,22 +1152,27 @@ class Handler(BaseHTTPRequestHandler):
                     if not p["messages_off"] and p["consent"]:
                         conn.execute("""INSERT INTO messages(hospital_pk,patient_pk,patient_id,type,body,status,automatic,scheduled_at,created_by,created_at)
                           VALUES(?,?,?,?,?,'Scheduled',1,?,'System',?)""",
-                          (hid,ppk,p["patient_id"],"Report Ready",f"Namaste {p['name'].split()[0]} ji, aapki report taiyaar hai. Kripya hospital aakar le lein.",now_iso(),now_iso()))
+                          (hid,ppk,p["patient_id"],"Report Ready",f"Namaste {first_name(p['name'])} ji, aapki report taiyaar hai. Kripya hospital aakar le lein.",now_iso(),now_iso()))
                     log_activity(conn,hid,who,f"Uploaded test result {test_name} for {p['patient_id']} — {description}",sess=sess,patient_pk=ppk,patient_id=p["patient_id"])
                 conn.commit(); return self.send_json({"ok":True})
             if path == "/api/messages/send":
                 if not self.require_doctor(sess): return
-                ppk=int(body.get("patient_pk") or 0)
+                ppk=_clean_int(body.get("patient_pk"), 0) or 0
                 p=conn.execute("SELECT * FROM patients WHERE id=? AND hospital_pk=?",(ppk,hid)).fetchone()
                 if not p: return self.send_json({"error":"Patient not found"},404)
                 if p["messages_off"]: return self.send_json({"error":"Messages are OFF for this patient (Stop All Messages)."},400)
-                mtype=body.get("type") or "Custom"
-                defaults={"Medicine Reminder":f"Namaste {p['name'].split()[0]} ji, dawai time par le lein.",
-                  "Follow-up":f"Namaste {p['name'].split()[0]} ji, doctor ne aapko milne bulaya hai. Kripya hospital aayein.",
-                  "Report Ready":f"Namaste {p['name'].split()[0]} ji, aapki report taiyaar hai.",
-                  "Extra Test":f"Namaste {p['name'].split()[0]} ji, ek extra jaanch karwani hai. Kripya hospital aayein.",
-                  "Condition Check":f"Namaste {p['name'].split()[0]} ji, ab aapki tabiyat kaisi hai? Reply karke batayein."}
-                text=body.get("body") or defaults.get(mtype,"")
+                mtype=str(body.get("type") or "Custom").strip()
+                if mtype not in ("Medicine Reminder","Follow-up","Report Ready","Extra Test","Condition Check","Custom"):
+                    return self.send_json({"error":"Message type is not valid."},400)
+                first = first_name(p["name"])
+                defaults={"Medicine Reminder":f"Namaste {first} ji, dawai time par le lein.",
+                  "Follow-up":f"Namaste {first} ji, doctor ne aapko milne bulaya hai. Kripya hospital aayein.",
+                  "Report Ready":f"Namaste {first} ji, aapki report taiyaar hai.",
+                  "Extra Test":f"Namaste {first} ji, ek extra jaanch karwani hai. Kripya hospital aayein.",
+                  "Condition Check":f"Namaste {first} ji, ab aapki tabiyat kaisi hai? Reply karke batayein."}
+                text=str(body.get("body") or "").strip() or defaults.get(mtype,"")
+                if not text: return self.send_json({"error":"Message text is required."},400)
+                if len(text) > 1000: return self.send_json({"error":"Message is too long (max 1000 characters)."},400)
                 settings = get_settings(conn, hid)
                 ok, detail = try_twilio_sms(settings, p["mobile"], text)
                 if ok: status = "Sent (Real SMS)"
@@ -1018,7 +1191,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"ok":True})
             if path == "/api/reply/simulate":
                 if not self.require_doctor(sess): return
-                ppk=int(body.get("patient_pk") or 0); text=(body.get("text") or "").strip()
+                ppk=_clean_int(body.get("patient_pk"), 0) or 0; text=str(body.get("text") or "").strip()[:1000]
                 p=conn.execute("SELECT * FROM patients WHERE id=? AND hospital_pk=?",(ppk,hid)).fetchone()
                 if not p or not text: return self.send_json({"error":"Patient and reply text required"},400)
                 serious = any(w in text.lower() for w in SERIOUS_WORDS)
@@ -1031,11 +1204,18 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"ok":True,"alert":serious})
             if path == "/api/calls":
                 if not self.require_doctor(sess): return
-                ppk=int(body.get("patient_pk") or 0)
+                ppk=_clean_int(body.get("patient_pk"), 0) or 0
                 p=conn.execute("SELECT * FROM patients WHERE id=? AND hospital_pk=?",(ppk,hid)).fetchone()
                 if not p: return self.send_json({"error":"Patient not found"},404)
-                ctype = body.get("type") or "Condition Check"
+                ctype = str(body.get("type") or "Condition Check").strip()
+                if ctype not in ("Medicine Reminder","Follow-up","Report Ready","Extra Test","Condition Check"):
+                    return self.send_json({"error":"Call type is not valid."},400)
                 transcript = body.get("transcript") or []
+                if not isinstance(transcript, list) or len(transcript) > 100:
+                    return self.send_json({"error":"Call transcript is too large."},400)
+                transcript = [{"who": str(t.get("who") or "")[:20],
+                               "text": str(t.get("text") or "")[:2000]}
+                              for t in transcript if isinstance(t, dict)]
                 patient_text = " ".join([str(t.get("text","")) for t in transcript if t.get("who")=="Patient"])
                 serious = any(w in patient_text.lower() for w in SERIOUS_WORDS)
                 answers = [str(t.get("text","")).strip() for t in transcript if t.get("who")=="Patient" and str(t.get("text","")).strip()]
@@ -1044,7 +1224,8 @@ class Handler(BaseHTTPRequestHandler):
                 conn.execute("""INSERT INTO calls(hospital_pk,patient_pk,patient_id,type,transcript,summary,outcome,duration_sec,channel,created_by,created_at)
                   VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
                   (hid,ppk,p["patient_id"],ctype,json.dumps(transcript,ensure_ascii=False),summary,outcome,
-                   int(body.get("duration_sec") or 0), body.get("channel") or "Browser Test", who, now_iso()))
+                   max(0, min(7200, _clean_int(body.get("duration_sec"), 0) or 0)),
+                   str(body.get("channel") or "Browser Test")[:40], who, now_iso()))
                 cid = conn.execute("SELECT last_insert_rowid() r").fetchone()["r"]
                 conn.execute("INSERT INTO summaries(hospital_pk,patient_pk,patient_id,text,created_at) VALUES(?,?,?,?,?)",(hid,ppk,p["patient_id"],summary,now_iso()))
                 if serious:
@@ -1063,7 +1244,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not self.require_doctor(sess): return
                 allowed = ["sms_provider","sms_sid","sms_token","sms_from","call_provider","call_sid","call_token","call_from"]
                 for k in allowed:
-                    v = (body.get(k) or "").strip()
+                    v = str(body.get(k) or "").strip()[:200]
                     if v and "••••" not in v:
                         conn.execute("INSERT INTO settings(hospital_pk,key,value) VALUES(?,?,?) ON CONFLICT(hospital_pk,key) DO UPDATE SET value=excluded.value",
                                      (hid,k,v))
@@ -1097,8 +1278,11 @@ class Handler(BaseHTTPRequestHandler):
                 role = (body.get("role") or "").strip()
                 if not role: return self.send_json({"error":"Role is required — choose a role or type one"},400)
                 if len(role) > 40: return self.send_json({"error":"Role is too long (max 40 characters)"},400)
-                sname=(body.get("name") or "").strip()
+                sname=str(body.get("name") or "").strip()
                 if not sname: return self.send_json({"error":"Staff name is required."},400)
+                if len(sname) > 100: return self.send_json({"error":"Staff name is too long (max 100 characters)."},400)
+                smobile=str(body.get("mobile") or "").strip()
+                if not valid_mobile(smobile): return self.send_json({"error":"Staff mobile number looks wrong. Use 10 digits (or +91 and 10 digits)."},400)
                 sid=(body.get("staff_id") or "").strip().lower()
                 if not sid: return self.send_json({"error":"Staff ID is required (e.g. sunita01)."},400)
                 if not re.fullmatch(r"[a-z0-9_]+", sid): return self.send_json({"error":"Staff ID must be small letters, numbers or underscore only."},400)
@@ -1107,7 +1291,7 @@ class Handler(BaseHTTPRequestHandler):
                 spw=body.get("password") or ""
                 if len(spw) < 4: return self.send_json({"error":"Staff password must be at least 4 characters."},400)
                 conn.execute("INSERT INTO staff(hospital_pk,name,mobile,role,login_on,staff_id,password) VALUES(?,?,?,?,1,?,?)",
-                    (hid,sname,(body.get("mobile") or "").strip(),role,sid,hash_password(spw)))
+                    (hid,sname,smobile,role,sid,hash_password(spw)))
                 log_activity(conn,hid,who,f"Added staff {sname} ({role}, ID {sid})",sess=sess); conn.commit()
                 return self.send_json({"ok":True,"staff_id":sid})
             m = re.match(r"/api/staff/(\d+)/reset-password$", path)
@@ -1118,6 +1302,8 @@ class Handler(BaseHTTPRequestHandler):
                 npw=body.get("new_password") or ""
                 if len(npw) < 4: return self.send_json({"error":"New password must be at least 4 characters."},400)
                 conn.execute("UPDATE staff SET password=? WHERE id=?", (hash_password(npw),s["id"]))
+                # Old sessions must not survive a password reset.
+                conn.execute("DELETE FROM sessions WHERE hospital_pk=? AND lower(staff_id)=lower(?)", (hid, s["staff_id"] or ""))
                 log_activity(conn,hid,who,f"Reset password for staff {s['name']} ({s['staff_id']})",sess=sess); conn.commit()
                 return self.send_json({"ok":True})
             m = re.match(r"/api/staff/(\d+)/toggle$", path)
@@ -1127,6 +1313,10 @@ class Handler(BaseHTTPRequestHandler):
                 if not s: return self.send_json({"error":"Staff not found"},404)
                 newv = 0 if s["login_on"] else 1
                 conn.execute("UPDATE staff SET login_on=? WHERE id=?", (newv,s["id"]))
+                if not newv:
+                    # Turning login OFF must also end live sessions now,
+                    # not only block the next login.
+                    conn.execute("DELETE FROM sessions WHERE hospital_pk=? AND lower(staff_id)=lower(?)", (hid, s["staff_id"] or ""))
                 log_activity(conn,hid,who,f"Staff {s['name']} login {'ON' if newv else 'OFF'}",sess=sess); conn.commit()
                 return self.send_json({"ok":True,"login_on":newv})
             return self.send_json({"error":"Not found"},404)
@@ -1134,7 +1324,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_PUT(self): self._guard(self._put)
     def _put(self):
-        path=urlparse(self.path).path; body=self.read_json(); conn=db()
+        path=urlparse(self.path).path; body=self.read_json()
+        if self._json_error:
+            return self.send_json({"error": self._json_error[1]}, self._json_error[0])
+        conn=db()
         try:
             sess=self.session(conn)
             if not sess: return self.send_json({"error":"Not logged in"},401)
@@ -1143,13 +1336,14 @@ class Handler(BaseHTTPRequestHandler):
             ppk=int(m.group(1))
             _p=conn.execute("SELECT * FROM patients WHERE id=? AND hospital_pk=?",(ppk,sess["hospital_pk"])).fetchone()
             if not _p: return self.send_json({"error":"Patient not found"},404)
-            times=[t for t in (body.get("medicine_times") or []) if t][:3]
+            clean, err = validate_patient(body)
+            if err: return self.send_json({"error":err},400)
             conn.execute("""UPDATE patients SET name=?,age=?,gender=?,mobile=?,disease=?,medicine_times=?,medicine_end=?,
               language=?,followup_days=?,followup_at=?,weight=?,height=?,address=?,report_name=? WHERE id=? AND hospital_pk=?""",
-              (body.get("name"),int(body.get("age") or 0),(body.get("gender") or "O").upper()[:1],body.get("mobile") or "",
-               body.get("disease") or "",json.dumps(times),body.get("medicine_end") or "",body.get("language") or "Hindi",
-               int(body.get("followup_days") or 7),body.get("followup_at") or "",body.get("weight") or "",body.get("height") or "",
-               body.get("address") or "",body.get("report_name") or "",ppk,sess["hospital_pk"]))
+              (clean["name"],clean["age"],clean["gender"],clean["mobile"],
+               clean["disease"],json.dumps(clean["medicine_times"]),clean["medicine_end"],
+               clean["language"],clean["followup_days"],clean["followup_at"],clean["weight"],
+               clean["height"],clean["address"],clean["report_name"],ppk,sess["hospital_pk"]))
             schedule_patient_auto(conn, ppk, replace_future=True)
             log_activity(conn,sess["hospital_pk"],sess["who"],f"Edited patient {_p['name']} ({_p['patient_id']})",sess=sess,patient_pk=ppk,patient_id=_p["patient_id"]); conn.commit()
             return self.send_json({"ok":True})
@@ -1170,7 +1364,7 @@ MANIFEST = json.dumps({
 })
 
 SERVICE_WORKER = """
-const CACHE = 'voice-ai-care-v2';
+const CACHE = 'voice-ai-care-v3';
 const SHELL = ['/', '/manifest.json', '/icon-192.png', '/icon-512.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL))); self.skipWaiting(); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k))))); self.clients.claim(); });
@@ -1179,12 +1373,12 @@ self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET' || url.pathname.startsWith('/api/') || url.pathname.startsWith('/voice/')) return;
   if (e.request.mode === 'navigate' || url.pathname === '/') {
     e.respondWith(fetch(e.request).then(res => {
-      const copy = res.clone(); caches.open(CACHE).then(c => c.put(e.request, copy)); return res;
+      if(res.ok){const copy = res.clone(); caches.open(CACHE).then(c => c.put(e.request, copy));} return res;
     }).catch(() => caches.match(e.request).then(hit => hit || caches.match('/'))));
     return;
   }
   e.respondWith(caches.match(e.request).then(hit => hit || fetch(e.request).then(res => {
-    const copy = res.clone(); caches.open(CACHE).then(c => c.put(e.request, copy)); return res;
+    if(res.ok){const copy = res.clone(); caches.open(CACHE).then(c => c.put(e.request, copy));} return res;
   }).catch(() => caches.match('/'))));
 });
 """
@@ -1724,7 +1918,7 @@ body.glfx .hero-card.silk::before,body.glfx .hero-card.silk::after{display:block
     <div class="split">
       <div class="glass plist-panel" id="patientListPanel">
         <label>Search (Patient ID / Name / Mobile / Disease)</label>
-        <input id="searchBox" placeholder="ABC45M or Diabetes" oninput="loadPatients()">
+        <input id="searchBox" placeholder="ABC45M or Diabetes" oninput="onPatientSearch()">
         <div class="plist-scroll" id="patientSplitList"></div>
       </div>
       <div class="pdetail-panel" id="patientDetailPanel">
@@ -1906,16 +2100,17 @@ const NAV=[
  ['settings','Settings','M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06A1.7 1.7 0 0 0 15 19.4a1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09A1.7 1.7 0 0 0 9 19.4a1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1 1.51 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.7 1.7 0 0 0 19.4 9c.24.6.86 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.51 1z']
 ];
 function $(id){return document.getElementById(id)}
-function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
+function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 function err(id,msg){let e=$(id);e.textContent=msg;e.style.display=msg?'block':'none'}
 function okbox(id,msg){let e=$(id);e.textContent=msg;e.style.display=msg?'block':'none'}
 function icon(d,size){return '<svg width="'+(size||19)+'" height="'+(size||19)+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="'+d+'"/></svg>'}
 function statusChip(s){s=String(s||'');let c=s.indexOf('Sent')===0?'green':(s==='Stopped'?'red':(s==='Scheduled'?'amber':'grey'));return '<span class="badge '+c+'">'+esc(s)+'</span>'}
-function initials(n){return (n||'?').trim().split(/\s+/).slice(0,2).map(x=>x[0].toUpperCase()).join('')}
+function initials(n){let v=(n||'?').trim().split(/\s+/).slice(0,2).map(x=>(x.match(/[A-Za-z0-9]/)||['?'])[0].toUpperCase()).join('');return esc(v||'?')}
 async function api(path,method='GET',body){
   let opt={method,headers:{'Content-Type':'application/json'}};
   if(body) opt.body=JSON.stringify(body);
   let r=await fetch(path,opt); let d={}; try{d=await r.json()}catch(e){}
+  if(r.status===401&&path.indexOf('/api/login/')!==0&&path.indexOf('/api/forgot/')!==0&&path!=='/api/register'&&path!=='/api/status'){location.reload();throw new Error('Session ended. Please login again.')}
   if(!r.ok) throw new Error(d.error||'Something went wrong'); return d;
 }
 const EYE_ON='<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-6.5 10-6.5S22 12 22 12s-3.5 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
@@ -2024,6 +2219,13 @@ async function selectPatient(id){
   renderPatient();
   try{history.replaceState(null,'','?patient='+encodeURIComponent(d.patient.patient_id))}catch(e){}
   if(window.innerWidth<=900){$('patientDetailPanel').scrollIntoView({behavior:'smooth',block:'start'})}
+}
+let _searchTimer=null;
+function onPatientSearch(){
+  // Doctor already has the list: filter instantly, no refetch per key.
+  // Staff search on the server: wait 300ms so typing sends one request.
+  if(ME&&ME.role==='Doctor'){renderPatients();return}
+  clearTimeout(_searchTimer);_searchTimer=setTimeout(loadPatients,300);
 }
 async function loadPatients(){
   let q=(($('searchBox')||{}).value||'').trim();

@@ -2,6 +2,23 @@
 
 Notable changes to Voice AI Care. Newest first.
 
+## Hardening update (15 December 2026)
+
+- Many-users-at-once performance fix verified again locally
+  (500/500 homepage, 300/300 dashboard, 200/200 patient adds).
+- Staff login OFF and staff password reset now end live staff
+  sessions immediately.
+- Server-side validation for patient/staff/register/message/call
+  input with friendly errors instead of 500s or invalid data.
+- Forwarded-IP headers trusted only from the local proxy, so login
+  rate limits cannot be spoofed; API responses are no-store with
+  browser security headers.
+- Scheduler recovers messages stuck in Sending; backup runs are
+  locked so daily and manual backups cannot collide.
+- Patient search no longer refetches the full list on every keypress
+  for the doctor; staff search is debounced. Expired sessions return
+  cleanly to the login screen. Service worker cache v3.
+
 ## Security and reliability update (December 2026)
 
 - Doctor and staff passwords stored with PBKDF2 hashing; older saved
