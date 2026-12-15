@@ -7,7 +7,7 @@ v2: premium structured UI, browser voice-call test (SpeechSynthesis +
 SpeechRecognition), real SMS via Twilio when keys are added in Settings.
 Without provider keys, messages/calls are clearly marked Simulated/Test.
 """
-import json, os, re, sqlite3, secrets, webbrowser, threading, base64, hashlib, time, zipfile, mimetypes, gzip, csv, io
+import json, os, re, sqlite3, secrets, webbrowser, threading, base64, hashlib, hmac, time, zipfile, mimetypes, gzip, csv, io
 from xml.sax.saxutils import escape as xml_escape
 import urllib.request, urllib.parse, urllib.error
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -149,7 +149,11 @@ def init_db():
                  "ALTER TABLE patients ADD COLUMN followup_outcome TEXT",
                  "ALTER TABLE patients ADD COLUMN followup_outcome_at TEXT",
                  "ALTER TABLE patients ADD COLUMN archived INTEGER DEFAULT 0",
-                 "ALTER TABLE patients ADD COLUMN archived_at TEXT"):
+                 "ALTER TABLE patients ADD COLUMN archived_at TEXT",
+                 "ALTER TABLE calls ADD COLUMN twilio_sid TEXT",
+                 "ALTER TABLE calls ADD COLUMN answer_token_hash TEXT",
+                 "ALTER TABLE calls ADD COLUMN status TEXT",
+                 "ALTER TABLE calls ADD COLUMN answer_retry INTEGER DEFAULT 0"):
         try: c.execute(stmt)
         except Exception: pass
     # Indexes for the hot paths (dashboard counts, patient search,
@@ -591,7 +595,28 @@ def message_status(ok, detail, label):
 def notify_doctor_alert(conn, hid, patient, alert_id, alert_text, sess=None):
     """Tell the DOCTOR (hospital mobile) about a red alert on the chosen
     channel. Never messages the patient. Records honest status on the
-    alert row + activity log. Returns the notified_status string."""
+    alert row + activity log. Returns the notified_status string.
+    Spam rok: same patient ka dusra serious alert 30 minute ke andar
+    aaye toh alert record hota hai, lekin doctor ko dobara
+    notification nahi jata (paisa + pareshaani dono bachte hain)."""
+    recent = conn.execute(
+        "SELECT notified_at FROM alerts WHERE hospital_pk=? AND patient_pk=? "
+        "AND id<>? AND notified_at IS NOT NULL AND notified_at<>'' "
+        "AND COALESCE(notified_status,'') NOT LIKE 'Skipped%' "
+        "ORDER BY id DESC LIMIT 1", (hid, patient["id"], alert_id)).fetchone()
+    if recent:
+        prev = parse_dt(recent["notified_at"])
+        if prev and (now_dt() - prev) < timedelta(minutes=30):
+            status = "Skipped (recent alert)"
+            conn.execute("UPDATE alerts SET notified_status=?, notified_at=? WHERE id=?",
+                         (status, now_iso(), alert_id))
+            log_activity(conn, hid, "System",
+                         f"Doctor alert notification for {patient['patient_id']}: {status} "
+                         "(30 minute ke andar pehla alert ja chuka hai)",
+                         sess=sess, patient_pk=patient["id"],
+                         patient_id=patient["patient_id"])
+            conn.commit()
+            return status
     h = conn.execute("SELECT * FROM hospitals WHERE id=?", (hid,)).fetchone()
     mobile = (h["mobile"] or "").strip() if h else ""
     if not mobile:
@@ -610,6 +635,96 @@ def notify_doctor_alert(conn, hid, patient, alert_id, alert_text, sess=None):
                  sess=sess, patient_pk=patient["id"], patient_id=patient["patient_id"])
     conn.commit()
     return status
+
+def twilio_signature_valid(url, params, auth_token, signature):
+    """Twilio webhook signature: HMAC-SHA1 of URL + sorted POST params
+    (name+value jod kar), auth token key se, base64. Twilio ke
+    documented tareeke se. Galat signature = request Twilio se nahi aayi."""
+    if not url or not auth_token or not signature:
+        return False
+    data = url + "".join(str(k) + str(params[k]) for k in sorted(params))
+    digest = hmac.new(str(auth_token).encode("utf-8"),
+                      data.encode("utf-8"), hashlib.sha1).digest()
+    expected = base64.b64encode(digest).decode("utf-8")
+    return hmac.compare_digest(expected, str(signature).strip())
+
+_STOP_PHRASES = {"stop", "unsubscribe", "opt out", "opt-out", "band karo",
+                 "band kar do", "message band karo", "messages band karo",
+                 "sms band karo", "whatsapp band karo", "रोक", "रोक दो",
+                 "बंद करो", "बंद कर दो", "मैसेज बंद करो"}
+_START_PHRASES = {"start", "unstop", "shuru karo", "shuru kar do",
+                  "message shuru karo", "messages shuru karo",
+                  "शुरू करो", "चालू करो", "मैसेज शुरू करो"}
+
+def reply_command(text):
+    """Patient ka STOP/START command pehchano. Sirf chhota saaf command
+    hi mana jata hai — 'dawai band kar di' jaisi baat STOP nahi hai."""
+    t = re.sub(r"\s+", " ", str(text or "").strip().lower()).strip(" .!।")
+    if t in _STOP_PHRASES:
+        return "stop"
+    if t in _START_PHRASES:
+        return "start"
+    return None
+
+def handle_patient_reply(conn, hid, patient, text, channel, sess=None, who="System"):
+    """Patient jawab ka ek common rasta — simulator aur asli Twilio
+    webhook dono yahi use karte hain. channel: 'SMS Reply',
+    'WhatsApp Reply' ya 'Simulated Reply' (honest label).
+    Returns dict: serious, notified_status, action, ack."""
+    text = str(text or "").strip()[:1000]
+    ppk = patient["id"]
+    cmd = reply_command(text)
+    if cmd == "stop":
+        conn.execute("UPDATE patients SET messages_off=1 WHERE id=?", (ppk,))
+        conn.execute("UPDATE messages SET status='Stopped' WHERE patient_pk=? AND status='Scheduled'", (ppk,))
+        conn.execute("INSERT INTO summaries(hospital_pk,patient_pk,patient_id,text,created_at) VALUES(?,?,?,?,?)",
+                     (hid, ppk, patient["patient_id"],
+                      f"{patient['name']} ({patient['patient_id']}) replied via {channel}: \"{text}\" — messages band kar diye (STOP).",
+                      now_iso()))
+        log_activity(conn, hid, who,
+                     f"Patient {patient['patient_id']} ne STOP bheja ({channel}) — messages OFF",
+                     sess=sess, patient_pk=ppk, patient_id=patient["patient_id"])
+        conn.commit()
+        return {"serious": False, "notified_status": None, "action": "stop",
+                "ack": "Theek hai, aapko ab hospital ke message nahi aayenge. "
+                       "Dobara shuru karne ke liye START bhejein."}
+    if cmd == "start":
+        conn.execute("UPDATE patients SET messages_off=0 WHERE id=?", (ppk,))
+        conn.execute("INSERT INTO summaries(hospital_pk,patient_pk,patient_id,text,created_at) VALUES(?,?,?,?,?)",
+                     (hid, ppk, patient["patient_id"],
+                      f"{patient['name']} ({patient['patient_id']}) replied via {channel}: \"{text}\" — messages dobara shuru (START).",
+                      now_iso()))
+        schedule_patient_auto(conn, ppk)
+        log_activity(conn, hid, who,
+                     f"Patient {patient['patient_id']} ne START bheja ({channel}) — messages ON",
+                     sess=sess, patient_pk=ppk, patient_id=patient["patient_id"])
+        conn.commit()
+        return {"serious": False, "notified_status": None, "action": "start",
+                "ack": "Dhanyavaad, hospital ke message dobara shuru ho gaye hain."}
+    serious = is_serious(text)
+    summary = (f"{patient['name']} ({patient['patient_id']}) replied via {channel}: \"{text}\""
+               + (" — SERIOUS, doctor ko batayein." if serious
+                  else " — sab theek lag raha hai."))
+    conn.execute("INSERT INTO summaries(hospital_pk,patient_pk,patient_id,text,created_at) VALUES(?,?,?,?,?)",
+                 (hid, ppk, patient["patient_id"], summary, now_iso()))
+    notified = None
+    if serious:
+        cur = conn.execute(
+            "INSERT INTO alerts(hospital_pk,patient_pk,patient_id,text,created_at,source) VALUES(?,?,?,?,?,?)",
+            (hid, ppk, patient["patient_id"],
+             f"ALERT: {patient['name']} — \"{text}\"", now_iso(), channel))
+        alert_id = cur.lastrowid
+        conn.commit()
+        notified = notify_doctor_alert(conn, hid, patient, alert_id, text, sess=sess)
+    log_activity(conn, hid, who,
+                 f"Patient reply ({channel}) for {patient['patient_id']}"
+                 + (" (ALERT)" if serious else ""),
+                 sess=sess, patient_pk=ppk, patient_id=patient["patient_id"])
+    conn.commit()
+    return {"serious": serious, "notified_status": notified, "action": None,
+            "ack": ("Dhanyavaad, doctor ko bata diya hai."
+                    if serious else "Dhanyavaad, aapka jawab mil gaya hai.")}
+
 
 def monthly_report(conn, hid):
     today_d = today_ist()
@@ -1008,10 +1123,92 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self): self._guard(self._get)
     def do_HEAD(self): self._guard(self._get)
+    def read_form(self):
+        """Twilio webhook body form-encoded hoti hai, JSON nahi."""
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            return {}
+        if n <= 0 or n > 65536:
+            self.close_connection = True
+            return {}
+        raw = self.rfile.read(n).decode("utf-8", "replace")
+        return {k: v[0] for k, v in parse_qs(raw, keep_blank_values=True).items()}
+    def public_base_url(self, settings=None):
+        """Public base URL webhook/signature ke liye. call_public_url
+        setting ho toh wahi; warna request ka host. X-Forwarded-*
+        sirf loopback peer (Caddy) par trust hota hai."""
+        base = ((settings or {}).get("call_public_url") or "").strip().rstrip("/")
+        if base:
+            return base
+        peer = self.client_address[0] if self.client_address else ""
+        host = (self.headers.get("Host") or "").strip()
+        if peer in ("127.0.0.1", "::1"):
+            fwd_host = (self.headers.get("X-Forwarded-Host") or "").strip()
+            if fwd_host:
+                host = fwd_host.split(",")[0].strip()
+        scheme = "https" if self.is_https() else "http"
+        return f"{scheme}://{host}" if host else ""
+    def send_twiml(self, inner, code=200):
+        xml = ('<?xml version="1.0" encoding="UTF-8"?>'
+               f"<Response>{inner}</Response>")
+        return self.send_bytes(xml.encode(), "text/xml; charset=utf-8",
+                               code=code, cache_control="no-store")
+    def _call_from_token(self, conn, q):
+        """call id + token verify karo. Token ka sirf hash DB me hai."""
+        try:
+            call_id = int((q.get("call") or ["0"])[0])
+        except Exception:
+            return None
+        token = (q.get("token") or [""])[0]
+        if not call_id or not token:
+            return None
+        row = conn.execute("SELECT * FROM calls WHERE id=?", (call_id,)).fetchone()
+        if not row or not row["answer_token_hash"]:
+            return None
+        digest = hashlib.sha256(token.encode()).hexdigest()
+        if not hmac.compare_digest(digest, row["answer_token_hash"]):
+            return None
+        return row
+    def _gather_twiml(self, call_id, token, step, question, prefix=""):
+        action = xml_escape(
+            f"/twiml/answer?call={call_id}&token={urllib.parse.quote(token)}&step={step}",
+            {'"': "&quot;"})
+        return self.send_twiml(
+            prefix
+            + f'<Gather input="speech dtmf" language="hi-IN" speechTimeout="auto" '
+              f'timeout="6" action="{action}" method="POST">'
+              f'<Say language="hi-IN" voice="Polly.Aditi">{xml_escape(question)}</Say>'
+              f'</Gather>'
+              f'<Redirect method="POST">{action}</Redirect>')
     def _twiml(self):
-        # Public TwiML for real Twilio calls: ONLY the fixed script for
-        # the call type/language in the query. No patient data, ever.
+        # Token ke saath: asal call, pehla sawaal Gather ke saath taaki
+        # patient ka jawab suna ja sake. Bina token: purani fixed
+        # script sirf sunana — koi patient data nahi, pehle jaisa.
         q = parse_qs(urlparse(self.path).query)
+        if (q.get("call") or [""])[0]:
+            conn = db()
+            try:
+                call = self._call_from_token(conn, q)
+                if not call:
+                    return self.send_twiml("", code=403)
+                patient = conn.execute("SELECT * FROM patients WHERE id=?",
+                                       (call["patient_pk"],)).fetchone()
+                lang = (patient["language"] if patient else "Hindi") or "Hindi"
+                if lang not in CALL_SCRIPTS:
+                    lang = "Hindi"
+                lines = (CALL_SCRIPTS[lang].get(call["type"])
+                         or CALL_SCRIPTS[lang]["Condition Check"])
+                conn.execute("UPDATE calls SET status='In Progress' WHERE id=?",
+                             (call["id"],))
+                conn.commit()
+                greeting = ('<Say language="hi-IN" voice="Polly.Aditi">'
+                            'Namaste, hum hospital se bol rahe hain.</Say>'
+                            '<Pause length="1"/>')
+                return self._gather_twiml(call["id"], (q.get("token") or [""])[0],
+                                          0, lines[0], prefix=greeting)
+            finally:
+                conn.close()
         ctype = (q.get("type") or ["Condition Check"])[0]
         lang = (q.get("lang") or ["Hindi"])[0]
         if lang not in CALL_SCRIPTS:
@@ -1020,14 +1217,200 @@ class Handler(BaseHTTPRequestHandler):
         says = "".join(
             f'<Say language="hi-IN" voice="Polly.Aditi">{xml_escape(line)}</Say>'
             '<Pause length="3"/>' for line in lines)
-        xml = ('<?xml version="1.0" encoding="UTF-8"?>'
-               f'<Response><Say language="hi-IN" voice="Polly.Aditi">'
-               f'Namaste, hum hospital se bol rahe hain.</Say><Pause length="1"/>'
-               f'{says}'
-               '<Say language="hi-IN" voice="Polly.Aditi">Dhanyavaad. '
-               'Kuch dikkat ho toh hospital call karein.</Say></Response>')
-        return self.send_bytes(xml.encode(), "text/xml; charset=utf-8",
-                               cache_control="no-store")
+        return self.send_twiml(
+            '<Say language="hi-IN" voice="Polly.Aditi">'
+            'Namaste, hum hospital se bol rahe hain.</Say><Pause length="1"/>'
+            + says
+            + '<Say language="hi-IN" voice="Polly.Aditi">Dhanyavaad. '
+              'Kuch dikkat ho toh hospital call karein.</Say>')
+    def _twiml_answer(self):
+        q = parse_qs(urlparse(self.path).query)
+        form = self.read_form()
+        conn = db()
+        try:
+            call = self._call_from_token(conn, q)
+            if not call:
+                return self.send_twiml("", code=403)
+            token = (q.get("token") or [""])[0]
+            try:
+                step = int((q.get("step") or ["0"])[0])
+            except Exception:
+                step = 0
+            patient = conn.execute("SELECT * FROM patients WHERE id=?",
+                                   (call["patient_pk"],)).fetchone()
+            lang = (patient["language"] if patient else "Hindi") or "Hindi"
+            if lang not in CALL_SCRIPTS:
+                lang = "Hindi"
+            lines = (CALL_SCRIPTS[lang].get(call["type"])
+                     or CALL_SCRIPTS[lang]["Condition Check"])
+            step = max(0, min(step, len(lines) - 1))
+            answer = str(form.get("SpeechResult") or form.get("Digits") or "").strip()[:1000]
+            try:
+                transcript = json.loads(call["transcript"] or "[]")
+                if not isinstance(transcript, list):
+                    transcript = []
+            except Exception:
+                transcript = []
+            if not answer:
+                retry = call["answer_retry"] or 0
+                if retry < 1:
+                    conn.execute("UPDATE calls SET answer_retry=1 WHERE id=?", (call["id"],))
+                    conn.commit()
+                    return self._gather_twiml(
+                        call["id"], token, step, lines[step],
+                        prefix='<Say language="hi-IN" voice="Polly.Aditi">'
+                               'Maaf kijiye, jawab sunai nahi diya.</Say>')
+                summary = (f"{call['type']} real call to "
+                           f"{patient['name'] if patient else ''} ({call['patient_id']}): "
+                           "patient ka jawab nahi mila.")
+                conn.execute("UPDATE calls SET transcript=?, summary=?, outcome='No Answer', "
+                             "status='No Answer' WHERE id=?",
+                             (json.dumps(transcript, ensure_ascii=False), summary, call["id"]))
+                conn.execute("INSERT INTO summaries(hospital_pk,patient_pk,patient_id,text,created_at) VALUES(?,?,?,?,?)",
+                             (call["hospital_pk"], call["patient_pk"], call["patient_id"], summary, now_iso()))
+                conn.commit()
+                invalidate_dashboard(call["hospital_pk"])
+                return self.send_twiml(
+                    '<Say language="hi-IN" voice="Polly.Aditi">'
+                    'Koi baat nahi. Dhanyavaad. Kuch dikkat ho toh hospital call karein.</Say>')
+            transcript.append({"who": "AI", "text": lines[step]})
+            transcript.append({"who": "Patient", "text": answer})
+            answers = [x["text"] for x in transcript if x.get("who") == "Patient"]
+            if is_serious(answer):
+                summary = (f"{call['type']} real call to "
+                           f"{patient['name'] if patient else ''} ({call['patient_id']}): "
+                           + "; ".join(answers[:3])
+                           + " — SERIOUS, doctor ko batayein.")
+                conn.execute("UPDATE calls SET transcript=?, summary=?, outcome='Alert', "
+                             "status='Completed', answer_retry=0 WHERE id=?",
+                             (json.dumps(transcript, ensure_ascii=False), summary, call["id"]))
+                conn.execute("INSERT INTO summaries(hospital_pk,patient_pk,patient_id,text,created_at) VALUES(?,?,?,?,?)",
+                             (call["hospital_pk"], call["patient_pk"], call["patient_id"], summary, now_iso()))
+                cur = conn.execute(
+                    "INSERT INTO alerts(hospital_pk,patient_pk,patient_id,text,created_at,source) VALUES(?,?,?,?,?,'Call')",
+                    (call["hospital_pk"], call["patient_pk"], call["patient_id"],
+                     f"CALL ALERT: {patient['name'] if patient else ''} — \"{answer[:160]}\"", now_iso()))
+                alert_id = cur.lastrowid
+                conn.commit()
+                if patient:
+                    notify_doctor_alert(conn, call["hospital_pk"], patient, alert_id, answer[:160])
+                log_activity(conn, call["hospital_pk"], "System",
+                             f"Real call ({call['type']}) to {call['patient_id']} (ALERT)",
+                             patient_pk=call["patient_pk"], patient_id=call["patient_id"])
+                conn.commit()
+                invalidate_dashboard(call["hospital_pk"])
+                return self.send_twiml(
+                    '<Say language="hi-IN" voice="Polly.Aditi">'
+                    'Dhanyavaad. Doctor ko bata dete hain. '
+                    'Aap aaram karein, hospital se sampark hoga.</Say>')
+            conn.execute("UPDATE calls SET transcript=?, answer_retry=0, status='In Progress' WHERE id=?",
+                         (json.dumps(transcript, ensure_ascii=False), call["id"]))
+            conn.commit()
+            if step + 1 < len(lines):
+                return self._gather_twiml(call["id"], token, step + 1, lines[step + 1])
+            summary = (f"{call['type']} real call to "
+                       f"{patient['name'] if patient else ''} ({call['patient_id']}): "
+                       + ("; ".join(answers[:3]) if answers else "No reply captured.")
+                       + " — sab theek lag raha hai.")
+            conn.execute("UPDATE calls SET summary=?, outcome='Completed', status='Completed' WHERE id=?",
+                         (summary, call["id"]))
+            conn.execute("INSERT INTO summaries(hospital_pk,patient_pk,patient_id,text,created_at) VALUES(?,?,?,?,?)",
+                         (call["hospital_pk"], call["patient_pk"], call["patient_id"], summary, now_iso()))
+            log_activity(conn, call["hospital_pk"], "System",
+                         f"Real call ({call['type']}) to {call['patient_id']}",
+                         patient_pk=call["patient_pk"], patient_id=call["patient_id"])
+            conn.commit()
+            invalidate_dashboard(call["hospital_pk"])
+            return self.send_twiml(
+                '<Say language="hi-IN" voice="Polly.Aditi">'
+                'Dhanyavaad. Kuch dikkat ho toh hospital call karein.</Say>')
+        finally:
+            conn.close()
+    def _webhook_twilio(self):
+        """Inbound SMS/WhatsApp jawab. Signature galat = 403, kuch save
+        nahi. Hospital To number se, patient From mobile se (sirf usi
+        hospital ke andar). Unknown number par khaali jawab, koi leak nahi."""
+        form = self.read_form()
+        signature = self.headers.get("X-Twilio-Signature") or ""
+        to_raw = str(form.get("To") or "")
+        from_raw = str(form.get("From") or "")
+        channel = "WhatsApp Reply" if from_raw.lower().startswith("whatsapp:") else "SMS Reply"
+        to_digits = mobile_digits(to_raw)
+        conn = db()
+        try:
+            matched = None
+            for h in conn.execute("SELECT * FROM hospitals").fetchall():
+                settings = get_settings(conn, h["id"])
+                numbers = [settings.get("sms_from"), settings.get("whatsapp_from"),
+                           settings.get("call_from")]
+                if not to_digits or to_digits not in [mobile_digits(n) for n in numbers if n]:
+                    continue
+                tokens = [settings.get("sms_token"), settings.get("call_token")]
+                urls = []
+                base = self.public_base_url(settings)
+                if base:
+                    urls.append(base + "/webhook/twilio")
+                req_base = self.public_base_url({})
+                if req_base and (req_base + "/webhook/twilio") not in urls:
+                    urls.append(req_base + "/webhook/twilio")
+                for token in tokens:
+                    if token and any(twilio_signature_valid(u, form, token, signature)
+                                     for u in urls):
+                        matched = h
+                        break
+                if matched:
+                    break
+            if not matched:
+                return self.send_twiml("", code=403)
+            hid = matched["id"]
+            text = str(form.get("Body") or "").strip()[:1000]
+            if not text:
+                return self.send_twiml("")
+            from_digits = mobile_digits(from_raw)
+            candidates = [r for r in conn.execute(
+                "SELECT * FROM patients WHERE hospital_pk=? AND COALESCE(archived,0)=0 "
+                "ORDER BY id DESC", (hid,)).fetchall()
+                if from_digits and mobile_digits(r["mobile"]) == from_digits]
+            if not candidates:
+                return self.send_twiml("")
+            patient = candidates[0]
+            if len(candidates) > 1:
+                log_activity(conn, hid, "System",
+                             f"Webhook jawab: ek mobile par {len(candidates)} patient hain, "
+                             f"sabse haal ka {patient['patient_id']} liya gaya ({channel})",
+                             patient_pk=patient["id"], patient_id=patient["patient_id"])
+                conn.commit()
+            result = handle_patient_reply(conn, hid, patient, text, channel)
+            invalidate_dashboard(hid)
+            ack = result.get("ack") or ""
+            return self.send_twiml(
+                f"<Message>{xml_escape(ack)}</Message>" if ack else "")
+        finally:
+            conn.close()
+    def _call_status_webhook(self):
+        q = parse_qs(urlparse(self.path).query)
+        form = self.read_form()
+        conn = db()
+        try:
+            call = self._call_from_token(conn, q)
+            if not call:
+                return self.send_twiml("", code=403)
+            status = str(form.get("CallStatus") or "").strip()[:40]
+            duration = _clean_int(form.get("CallDuration"), 0) or 0
+            duration = max(0, min(7200, duration))
+            sid = str(form.get("CallSid") or "").strip()[:80]
+            outcome = call["outcome"]
+            if status in ("no-answer", "busy", "failed", "canceled") and outcome == "Call Started":
+                outcome = {"no-answer": "No Answer", "busy": "Busy",
+                           "failed": "Failed", "canceled": "Canceled"}[status]
+            conn.execute("UPDATE calls SET status=?, duration_sec=?, outcome=?, "
+                         "twilio_sid=COALESCE(NULLIF(?,''), twilio_sid) WHERE id=?",
+                         (status or call["status"], duration, outcome, sid, call["id"]))
+            conn.commit()
+            invalidate_dashboard(call["hospital_pk"])
+            return self.send_twiml("")
+        finally:
+            conn.close()
     def _get(self):
         parsed = urlparse(self.path); path = parsed.path
         if path == "/twiml/call":
@@ -1277,6 +1660,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"settings":masked, "has_sms_keys": bool(s.get("sms_sid") and s.get("sms_token") and s.get("sms_from")),
                                        "has_whatsapp_keys": bool(s.get("sms_sid") and s.get("sms_token") and s.get("whatsapp_from")),
                                        "has_call_keys": bool(s.get("call_sid") and s.get("call_token") and s.get("call_from")),
+                                       "webhook_url": self.public_base_url(s) + "/webhook/twilio",
                                        "backup": backup_status()})
             if path == "/api/staff":
                 if sess["role"]!="Doctor": return self.send_json({"error":"Doctor only"},403)
@@ -1294,8 +1678,15 @@ class Handler(BaseHTTPRequestHandler):
         finally: conn.close()
 
     def do_POST(self):
-        if urlparse(self.path).path == "/twiml/call":
+        _p = urlparse(self.path).path
+        if _p == "/twiml/call":
             return self._guard(self._twiml)
+        if _p == "/twiml/answer":
+            return self._guard(self._twiml_answer)
+        if _p == "/webhook/twilio":
+            return self._guard(self._webhook_twilio)
+        if _p == "/webhook/twilio/call-status":
+            return self._guard(self._call_status_webhook)
         self._guard(self._post)
     def _post(self):
         path = urlparse(self.path).path; body = self.read_json()
@@ -1566,19 +1957,12 @@ class Handler(BaseHTTPRequestHandler):
                 ppk=_clean_int(body.get("patient_pk"), 0) or 0; text=str(body.get("text") or "").strip()[:1000]
                 p=conn.execute("SELECT * FROM patients WHERE id=? AND hospital_pk=?",(ppk,hid)).fetchone()
                 if not p or not text: return self.send_json({"error":"Patient and reply text required"},400)
-                serious = is_serious(text)
-                summary = f"{p['name']} ({p['patient_id']}) replied: \"{text}\"" + (" — SERIOUS, doctor ko batayein." if serious else " — sab theek lag raha hai.")
-                conn.execute("INSERT INTO summaries(hospital_pk,patient_pk,patient_id,text,created_at) VALUES(?,?,?,?,?)",(hid,ppk,p["patient_id"],summary,now_iso()))
-                notified = None
-                if serious:
-                    cur = conn.execute("INSERT INTO alerts(hospital_pk,patient_pk,patient_id,text,created_at,source) VALUES(?,?,?,?,?,'Message')",
-                        (hid,ppk,p["patient_id"],f"ALERT: {p['name']} — \"{text}\"",now_iso()))
-                    alert_id = cur.lastrowid
-                    conn.commit()
-                    notified = notify_doctor_alert(conn, hid, p, alert_id, text, sess=sess)
-                log_activity(conn,hid,who,f"Patient reply simulated for {p['patient_id']}"+(" (ALERT)" if serious else ""),sess=sess,patient_pk=ppk,patient_id=p["patient_id"]); conn.commit()
+                result = handle_patient_reply(conn, hid, p, text, "Simulated Reply",
+                                              sess=sess, who=who)
                 invalidate_dashboard(hid)
-                return self.send_json({"ok":True,"alert":serious,"notified_status":notified})
+                return self.send_json({"ok":True,"alert":result["serious"],
+                                       "notified_status":result["notified_status"],
+                                       "action":result["action"]})
             if path == "/api/calls":
                 if not self.require_doctor(sess): return
                 ppk=_clean_int(body.get("patient_pk"), 0) or 0
@@ -1748,34 +2132,45 @@ class Handler(BaseHTTPRequestHandler):
                 if not (call_settings["sms_sid"].strip() and call_settings["sms_token"].strip()
                         and (s.get("call_from") or "").strip()):
                     return self.send_json({"error":"Real call ke liye Settings me calling keys (Account SID, Auth Token, From Number) bharein. Bina keys ke browser voice-call test use karein."},400)
-                public_base=(s.get("call_public_url") or "").strip().rstrip("/")
-                if not public_base:
-                    host=(self.headers.get("Host") or "").strip()
-                    if host.startswith(("127.0.0.1","localhost")) or not host:
-                        return self.send_json({"error":"Real call public HTTPS link (voiceaicare.duckdns.org) se khol kar karein — Twilio localhost tak nahi pahunch sakta. Ya Settings me Public URL bharein."},400)
-                    scheme="https" if self.is_https() else "http"
-                    public_base=f"{scheme}://{host}"
+                public_base=self.public_base_url(s)
+                host=(self.headers.get("Host") or "").strip()
+                if not (s.get("call_public_url") or "").strip() and \
+                        (host.startswith(("127.0.0.1","localhost")) or not host):
+                    return self.send_json({"error":"Real call public HTTPS link (voiceaicare.duckdns.org) se khol kar karein — Twilio localhost tak nahi pahunch sakta. Ya Settings me Public URL bharein."},400)
+                # Pehle calls row + random answer token (hash hi save hota
+                # hai). Token sirf TwiML/status URL me jata hai, taaki
+                # jawab wala endpoint koi aur na khol sake.
+                answer_token = secrets.token_urlsafe(24)
+                token_hash = hashlib.sha256(answer_token.encode()).hexdigest()
+                summary=f"{ctype} real call starting to {p['name']} ({p['patient_id']}) via Twilio."
+                conn.execute("""INSERT INTO calls(hospital_pk,patient_pk,patient_id,type,transcript,summary,outcome,duration_sec,channel,created_by,created_at,answer_token_hash,status)
+                  VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                  (hid,ppk,p["patient_id"],ctype,"[]",summary,"Call Started",0,
+                   "Real Call (Twilio)",who,now_iso(),token_hash,"Starting"))
+                cid=conn.execute("SELECT last_insert_rowid() r").fetchone()["r"]
+                conn.commit()
                 twiml_url=(public_base+"/twiml/call?type="+urllib.parse.quote(ctype)
-                           +"&lang="+urllib.parse.quote(p["language"] or "Hindi"))
+                           +"&lang="+urllib.parse.quote(p["language"] or "Hindi")
+                           +f"&call={cid}&token="+urllib.parse.quote(answer_token))
+                status_url=(public_base+"/webhook/twilio/call-status"
+                            +f"?call={cid}&token="+urllib.parse.quote(answer_token))
                 ok,payload=_twilio_post(call_settings,"Calls.json",{
                     "To":_e164(p["mobile"]),"From":(s.get("call_from") or "").strip(),
-                    "Url":twiml_url,"Method":"GET","Timeout":"30"})
+                    "Url":twiml_url,"Method":"GET","Timeout":"30",
+                    "StatusCallback":status_url,"StatusCallbackMethod":"POST",
+                    "StatusCallbackEvent":"completed"})
                 if ok:
-                    summary=f"{ctype} real call started to {p['name']} ({p['patient_id']}) via Twilio."
-                    conn.execute("""INSERT INTO calls(hospital_pk,patient_pk,patient_id,type,transcript,summary,outcome,duration_sec,channel,created_by,created_at)
-                      VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
-                      (hid,ppk,p["patient_id"],ctype,"[]",summary,"Call Started",0,
-                       "Real Call (Twilio)",who,now_iso()))
-                    cid=conn.execute("SELECT last_insert_rowid() r").fetchone()["r"]
+                    conn.execute("UPDATE calls SET twilio_sid=?, status=?, summary=? WHERE id=?",
+                                 (str(payload.get("sid") or ""),
+                                  str(payload.get("status") or "queued"),
+                                  f"{ctype} real call started to {p['name']} ({p['patient_id']}) via Twilio.",
+                                  cid))
                     log_activity(conn,hid,who,f"Real call ({ctype}) started to {p['patient_id']}",sess=sess,patient_pk=ppk,patient_id=p["patient_id"]); conn.commit()
                     invalidate_dashboard(hid)
                     return self.send_json({"ok":True,"call_id":cid,"status":"Call Started",
                         "detail":f"Twilio Call SID {payload.get('sid','')} status {payload.get('status','')}"})
-                conn.execute("""INSERT INTO calls(hospital_pk,patient_pk,patient_id,type,transcript,summary,outcome,duration_sec,channel,created_by,created_at)
-                  VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
-                  (hid,ppk,p["patient_id"],ctype,"[]",
-                   f"{ctype} real call failed to {p['name']} ({p['patient_id']}): {payload}",
-                   "Failed",0,"Real Call (Twilio)",who,now_iso()))
+                conn.execute("UPDATE calls SET status='Failed', outcome='Failed', summary=? WHERE id=?",
+                             (f"{ctype} real call failed to {p['name']} ({p['patient_id']}): {payload}", cid))
                 log_activity(conn,hid,who,f"Real call ({ctype}) failed to {p['patient_id']}: {payload}",sess=sess,patient_pk=ppk,patient_id=p["patient_id"]); conn.commit()
                 return self.send_json({"error":f"Real call failed. {payload}"},502)
             if path == "/api/backup/run":
@@ -2682,6 +3077,10 @@ body.light.inapp .sidetoggle{background:#fff;color:#6D28D9}
       <button class="btn alt" onclick="testWhatsapp()">Send Test WhatsApp</button>
       <div class="ok" id="smsOk"></div><div class="err" id="smsErr"></div>
       <p class="muted small">When keys are saved, message sending really tries Twilio and the log shows Sent (Real SMS) or Failed (Real SMS) with the reason. Without keys the log honestly says Sent (Simulated).</p>
+      <h4>Patient Reply Webhook (Twilio)</h4>
+      <p class="muted small">Patient ke SMS/WhatsApp jawab yahin aayenge. Twilio console me apne number ki <b>Messaging webhook</b> me ye URL daalein, method <b>HTTP POST</b> rakhein:</p>
+      <p><b id="webhookUrl">—</b></p>
+      <p class="muted small">Jawab serious ho toh red alert + doctor ko notification jayega. Patient STOP bheje toh messages band, START bheje toh dobara shuru.</p>
     </div>
     <div class="glass card"><h3>Real Phone Calls — Twilio / Exotel</h3>
       <div class="fgrid">
@@ -3091,7 +3490,7 @@ async function stopMsg(id){await api('/api/messages/'+id+'/stop','POST',{});load
 /* ---------- Calls ---------- */
 function callHtml(c){
   let tr=[];try{tr=JSON.parse(c.transcript||'[]')}catch(e){}
-  return '<div class="titem"><span class="badge '+(c.outcome==='Alert'?'red':'green')+'">'+esc(c.outcome)+'</span> <b>'+esc(c.patient_id)+'</b> '+esc(c.type)+' · '+esc(c.channel||'Browser Test')+' · '+(c.duration_sec||0)+'s <small class="muted">'+esc(c.created_at)+'</small><br>'+esc(c.summary||'')+(tr.length?'<details style="margin-top:6px"><summary style="cursor:pointer;font-weight:700">See transcript</summary>'+tr.map(t=>'<div class="bubble '+(t.who==='AI'?'b-ai':'b-pat')+'"><b>'+esc(t.who)+':</b> '+esc(t.text)+'</div>').join('')+'</details>':'')+'</div>';
+  return '<div class="titem"><span class="badge '+(c.outcome==='Alert'?'red':'green')+'">'+esc(c.outcome)+'</span> <b>'+esc(c.patient_id)+'</b> '+esc(c.type)+' · '+esc(c.channel||'Browser Test')+(c.status?' · Status: '+esc(c.status):'')+' · '+(c.duration_sec||0)+'s <small class="muted">'+esc(c.created_at)+'</small><br>'+esc(c.summary||'')+(tr.length?'<details style="margin-top:6px"><summary style="cursor:pointer;font-weight:700">See transcript</summary>'+tr.map(t=>'<div class="bubble '+(t.who==='AI'?'b-ai':'b-pat')+'"><b>'+esc(t.who)+':</b> '+esc(t.text)+'</div>').join('')+'</details>':'')+'</div>';
 }
 async function loadCalls(){let d=await api('/api/calls');$('callLog').innerHTML=d.calls.length?d.calls.map(callHtml).join(''):'<div class="empty"><b>No calls yet</b>Start a call above — the transcript and summary will appear here.</div>'}
 function startCallFromPage(){let id=parseInt($('c_patient').value);if(!id){alert('Add a patient first.');return}startCallFor(id,$('c_type').value)}
@@ -3255,6 +3654,7 @@ async function loadSettings(){
   let d=await api('/api/settings');let s=d.settings||{};
   ['sms_provider','sms_sid','sms_token','sms_from','call_provider','call_sid','call_token','call_from','message_channel','whatsapp_from','call_public_url'].forEach(k=>{let el=$('set_'+k);if(el&&s[k])el.value=s[k]});
   applyHospital();
+  if($('webhookUrl'))$('webhookUrl').textContent=d.webhook_url||'—';
   showBackup(d.backup);
 }
 async function runBackup(){err('backupErr','');okbox('backupOk','');try{let d=await api('/api/backup/run','POST',{});showBackup(d.backup);okbox('backupOk','Backup created.')}catch(e){err('backupErr',e.message)}}
