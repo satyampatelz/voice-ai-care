@@ -88,3 +88,65 @@ class OtpHashTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ValidationTests(unittest.TestCase):
+    def test_valid_patient_is_cleaned(self):
+        clean, err = app.validate_patient({
+            "name": " Ramesh Kumar ", "age": "45", "gender": "Male",
+            "mobile": "+91 98765 43210", "medicine_times": ["21:00", "9:00", "09:00"],
+            "followup_days": 7})
+        self.assertIsNone(err)
+        self.assertEqual(clean["name"], "Ramesh Kumar")
+        self.assertEqual(clean["age"], 45)
+        self.assertEqual(clean["gender"], "M")
+        self.assertEqual(clean["medicine_times"], ["09:00", "21:00"])
+
+    def test_bad_age_is_friendly_error_not_crash(self):
+        for age in ("abc", -5, 9999, 4.5):
+            clean, err = app.validate_patient({"name": "Ram", "age": age})
+            self.assertIsNone(clean)
+            self.assertIn("Age", err)
+
+    def test_bad_medicine_time_rejected(self):
+        clean, err = app.validate_patient(
+            {"name": "Ram", "age": 30, "medicine_times": ["99:99"]})
+        self.assertIsNone(clean)
+        self.assertIn("Medicine time", err)
+
+    def test_empty_name_rejected(self):
+        clean, err = app.validate_patient({"name": "  ", "age": 30})
+        self.assertIsNone(clean)
+        self.assertIn("name", err)
+
+    def test_mobile_and_email_validation(self):
+        self.assertTrue(app.valid_mobile(""))
+        self.assertTrue(app.valid_mobile("9876543210"))
+        self.assertTrue(app.valid_mobile("+91 98765-43210"))
+        self.assertFalse(app.valid_mobile("abc"))
+        self.assertFalse(app.valid_mobile("12345"))
+        self.assertTrue(app.valid_email(""))
+        self.assertTrue(app.valid_email("a@b.com"))
+        self.assertFalse(app.valid_email("bad-email"))
+
+
+class ForwardedIpTests(unittest.TestCase):
+    def test_direct_client_cannot_spoof_forwarded_for(self):
+        self.assertEqual(
+            app.forwarded_client_ip("203.0.113.9", "1.2.3.4"), "203.0.113.9")
+
+    def test_behind_local_proxy_last_entry_wins(self):
+        self.assertEqual(
+            app.forwarded_client_ip("127.0.0.1", "1.2.3.4, 203.0.113.9"),
+            "203.0.113.9")
+
+    def test_https_proto_only_trusted_from_loopback(self):
+        self.assertTrue(app.forwarded_proto_is_https("127.0.0.1", "https"))
+        self.assertFalse(app.forwarded_proto_is_https("203.0.113.9", "https"))
+
+
+class FirstNameTests(unittest.TestCase):
+    def test_first_name_never_crashes_on_empty(self):
+        self.assertEqual(app.first_name(""), "Patient")
+        self.assertEqual(app.first_name("   "), "Patient")
+        self.assertEqual(app.first_name("Ramesh Kumar"), "Ramesh")
