@@ -157,7 +157,9 @@ def init_db():
                  "ALTER TABLE calls ADD COLUMN twilio_sid TEXT",
                  "ALTER TABLE calls ADD COLUMN answer_token_hash TEXT",
                  "ALTER TABLE calls ADD COLUMN status TEXT",
-                 "ALTER TABLE calls ADD COLUMN answer_retry INTEGER DEFAULT 0"):
+                 "ALTER TABLE calls ADD COLUMN answer_retry INTEGER DEFAULT 0",
+                 "ALTER TABLE messages ADD COLUMN provider_msg_id TEXT",
+                 "ALTER TABLE messages ADD COLUMN delivery_status TEXT"):
         try: c.execute(stmt)
         except Exception: pass
     # Indexes for the hot paths (dashboard counts, patient search,
@@ -186,6 +188,7 @@ def init_db():
         "CREATE INDEX IF NOT EXISTS idx_auth_attempts ON auth_attempts(attempt_key, created_at)",
         "CREATE INDEX IF NOT EXISTS idx_visits_hosp_date ON visits(hospital_pk, visit_date)",
         "CREATE INDEX IF NOT EXISTS idx_visits_patient ON visits(patient_pk, id)",
+        "CREATE INDEX IF NOT EXISTS idx_messages_provider_id ON messages(provider_msg_id)",
     ):
         try: c.execute(stmt)
         except Exception: pass
@@ -569,42 +572,248 @@ def _e164(to_number):
         to = "+91" + re.sub(r"\D", "", to)[-10:]
     return to
 
-def try_twilio_sms(settings, to_number, body):
-    """Attempt a real SMS via Twilio. Returns (ok, detail). Never fakes success."""
+def sms_provider_name(settings):
+    """Chuna hua SMS provider: 'msg91' ya 'twilio' (default).
+    India clinic ke liye MSG91 sasta hai (lagbhag Rs 0.25/SMS),
+    Twilio India SMS lagbhag Rs 7.8/SMS padta hai."""
+    v = str((settings or {}).get("sms_provider") or "").strip().lower()
+    return "msg91" if "msg91" in v else "twilio"
+
+MSG91_TEMPLATE_KEYS = {
+    "Medicine Reminder": "msg91_template_medicine",
+    "Follow-up": "msg91_template_followup",
+    "Report Ready": "msg91_template_report",
+    "Extra Test": "msg91_template_extra_test",
+    "Condition Check": "msg91_template_condition",
+    "OTP": "msg91_template_otp",
+    "Alert": "msg91_template_alert",
+}
+
+def msg91_payload(settings, to_number, msg_type, var1="", var2="", var3=""):
+    """MSG91 Flow API payload (pure function, test ke liye alag).
+    Returns (payload, error). Variable mapping hamesha yahi hai:
+    var1 = patient ka pehla naam (OTP me OTP code),
+    var2 = hospital ka naam, var3 = bimari/report/alert jaankari.
+    Custom message template se nahi ja sakta — saaf error."""
+    if msg_type == "Custom":
+        return None, ("Custom message MSG91 template se nahi ja sakta. "
+                      "Custom ke liye Settings me Twilio SMS ya WhatsApp chunein.")
+    key = MSG91_TEMPLATE_KEYS.get(msg_type)
+    if not key:
+        return None, f"MSG91 template is message type ke liye nahi hai: {msg_type}"
+    template_id = str((settings or {}).get(key) or "").strip()
+    if msg_type == "Alert" and not template_id:
+        template_id = str((settings or {}).get(
+            MSG91_TEMPLATE_KEYS["Condition Check"]) or "").strip()
+    sender = str((settings or {}).get("msg91_sender_id") or "").strip()
+    if not template_id:
+        return None, f"MSG91 Template ID ({msg_type}) Settings me nahi bhara — message simulated"
+    if not sender:
+        return None, "MSG91 Sender ID Settings me nahi bhara — message simulated"
+    digits = re.sub(r"\D", "", str(to_number or ""))
+    mobiles = digits if digits.startswith("91") and len(digits) == 12 else "91" + digits[-10:]
+    return {"template_id": template_id, "sender": sender, "mobiles": mobiles,
+            "var1": str(var1 or "")[:200], "var2": str(var2 or "")[:200],
+            "var3": str(var3 or "")[:200]}, None
+
+def try_msg91_sms(settings, to_number, msg_type, var1="", var2="", var3=""):
+    """MSG91 Flow API se asal SMS try karo. Returns (ok, detail, msg_id).
+    Keys/template na hon toh detail me 'simulated' saaf likha aata hai."""
+    authkey = str((settings or {}).get("msg91_auth_key") or "").strip()
+    if not authkey:
+        return (False, "MSG91 Auth Key Settings me nahi bhara — message simulated", "")
+    payload, err = msg91_payload(settings, to_number, msg_type, var1, var2, var3)
+    if err:
+        return (False, err, "")
+    req = urllib.request.Request(
+        "https://control.msg91.com/api/v5/flow/",
+        data=json.dumps(payload).encode("utf-8"), method="POST")
+    req.add_header("authkey", authkey)
+    req.add_header("Content-Type", "application/json")
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            data = json.loads(resp.read().decode("utf-8") or "{}")
+    except urllib.error.HTTPError as e:
+        try: detail = e.read().decode("utf-8")[:300]
+        except Exception: detail = str(e)
+        return (False, f"MSG91 error {e.code}: {detail}", "")
+    except Exception as e:
+        return (False, f"MSG91 network error: {e}", "")
+    msg_id = str(data.get("request_id") or data.get("message") or "")
+    if str(data.get("type") or "").lower() == "error":
+        return (False, f"MSG91 error: {data.get('message') or data}", "")
+    return (True, f"MSG91 request id {msg_id} status {data.get('type') or 'sent'}", msg_id)
+
+MSG91_WA_TEMPLATE_KEYS = {
+    "Medicine Reminder": "msg91_wa_template_medicine",
+    "Follow-up": "msg91_wa_template_followup",
+    "Report Ready": "msg91_wa_template_report",
+    "Extra Test": "msg91_wa_template_extra_test",
+    "Condition Check": "msg91_wa_template_condition",
+    "Alert": "msg91_wa_template_alert",
+    "OTP": "msg91_wa_template_otp",
+}
+TWILIO_CONTENT_KEYS = {
+    "Medicine Reminder": "twilio_content_medicine",
+    "Follow-up": "twilio_content_followup",
+    "Report Ready": "twilio_content_report",
+    "Extra Test": "twilio_content_extra_test",
+    "Condition Check": "twilio_content_condition",
+    "Alert": "twilio_content_alert",
+    "OTP": "twilio_content_otp",
+}
+
+def whatsapp_provider_name(settings):
+    """WhatsApp provider: MSG91 ya Twilio. Purane Twilio keys bhare
+    hon aur naya chunav na ho toh Twilio hi rahega, warna MSG91."""
+    v = str((settings or {}).get("whatsapp_provider") or "").strip().lower()
+    if v in ("msg91", "twilio"):
+        return v
+    if (settings or {}).get("sms_sid") and (settings or {}).get("whatsapp_from"):
+        return "twilio"
+    return "msg91"
+
+def msg91_whatsapp_payload(settings, to_number, msg_type,
+                           var1="", var2="", var3=""):
+    """MSG91 WhatsApp template payload (pure function, test ke liye).
+    body_1 = patient pehla naam (OTP me code), body_2 = hospital naam,
+    body_3 = bimari/report/alert jaankari. Custom = saaf error."""
+    if msg_type == "Custom":
+        return None, ("Custom message MSG91 WhatsApp template se nahi ja sakta. "
+                      "Template wala type chunein, ya Settings me Twilio "
+                      "WhatsApp chunein (24-ghante window me aam message).")
+    key = MSG91_WA_TEMPLATE_KEYS.get(msg_type)
+    if not key:
+        return None, f"MSG91 WhatsApp template is type ke liye nahi hai: {msg_type}"
+    template = str((settings or {}).get(key) or "").strip()
+    if msg_type == "Alert" and not template:
+        template = str((settings or {}).get(
+            MSG91_WA_TEMPLATE_KEYS["Condition Check"]) or "").strip()
+    integrated = re.sub(r"\D", "", str((settings or {}).get(
+        "msg91_whatsapp_number") or ""))
+    if not template:
+        return None, f"MSG91 WhatsApp Template Name ({msg_type}) Settings me nahi bhara — message simulated"
+    if not integrated:
+        return None, "MSG91 Integrated WhatsApp Number Settings me nahi bhara — message simulated"
+    lang = str((settings or {}).get("msg91_template_language") or "hi").strip().lower()
+    if lang not in ("hi", "en"):
+        lang = "hi"
+    digits = re.sub(r"\D", "", str(to_number or ""))
+    mobiles = digits if digits.startswith("91") and len(digits) == 12 else "91" + digits[-10:]
+    return {"integrated_number": integrated, "content_type": "template",
+            "payload": {"messaging_product": "whatsapp", "type": "template",
+                        "template": {"name": template,
+                                     "language": {"code": lang,
+                                                  "policy": "deterministic"},
+                                     "to_and_components": [{
+                                         "to": [mobiles],
+                                         "components": {
+                                             "body_1": {"type": "text", "value": str(var1 or "")[:200]},
+                                             "body_2": {"type": "text", "value": str(var2 or "")[:200]},
+                                             "body_3": {"type": "text", "value": str(var3 or "")[:200]},
+                                         }}]}}}, None
+
+def try_msg91_whatsapp(settings, to_number, msg_type, var1="", var2="", var3=""):
+    authkey = str((settings or {}).get("msg91_auth_key") or "").strip()
+    if not authkey:
+        return (False, "MSG91 Auth Key Settings me nahi bhara — message simulated", "")
+    payload, err = msg91_whatsapp_payload(settings, to_number, msg_type,
+                                          var1, var2, var3)
+    if err:
+        return (False, err, "")
+    req = urllib.request.Request(
+        "https://control.msg91.com/api/v5/whatsapp/whatsapp-outbound-message/bulk/",
+        data=json.dumps(payload).encode("utf-8"), method="POST")
+    req.add_header("authkey", authkey)
+    req.add_header("Content-Type", "application/json")
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            data = json.loads(resp.read().decode("utf-8") or "{}")
+    except urllib.error.HTTPError as e:
+        try: detail = e.read().decode("utf-8")[:300]
+        except Exception: detail = str(e)
+        return (False, f"MSG91 WhatsApp error {e.code}: {detail}", "")
+    except Exception as e:
+        return (False, f"MSG91 WhatsApp network error: {e}", "")
+    if str(data.get("type") or "").lower() == "error" or data.get("hasError"):
+        return (False, f"MSG91 WhatsApp error: {data.get('message') or data}", "")
+    msg_id = str(data.get("request_id") or data.get("message") or "")
+    return (True, f"MSG91 WhatsApp request id {msg_id} "
+                  "(delivery report MSG91 panel me dikhegi)", msg_id)
+
+def try_twilio_sms(settings, to_number, body, status_callback=None):
+    """Attempt a real SMS via Twilio. Returns (ok, detail, msg_id)."""
     sid = (settings.get("sms_sid") or "").strip()
     token = (settings.get("sms_token") or "").strip()
     frm = (settings.get("sms_from") or "").strip()
     if not (sid and token and frm):
-        return (False, "Keys not added — message simulated")
-    ok, payload = _twilio_post(settings, "Messages.json",
-        {"To": _e164(to_number), "From": frm, "Body": body})
+        return (False, "Twilio keys not added — message simulated", "")
+    data = {"To": _e164(to_number), "From": frm, "Body": body}
+    if status_callback:
+        data["StatusCallback"] = status_callback
+    ok, payload = _twilio_post(settings, "Messages.json", data)
     if ok:
-        return (True, f"Twilio SID {payload.get('sid','')} status {payload.get('status','')}")
-    return (False, payload)
+        return (True, f"Twilio SID {payload.get('sid','')} status {payload.get('status','')}",
+                str(payload.get("sid") or ""))
+    return (False, f"Twilio: {payload}", "")
 
-def try_twilio_whatsapp(settings, to_number, body):
-    """Attempt a real WhatsApp message via Twilio (whatsapp:+91... format)."""
+def try_twilio_whatsapp(settings, to_number, body, status_callback=None,
+                        msg_type="Custom", var1="", var2="", var3=""):
+    """Twilio WhatsApp. Content Template SID bhara ho toh template se,
+    warna aam message (sirf 24-ghante window ke andar chalega)."""
     sid = (settings.get("sms_sid") or "").strip()
     token = (settings.get("sms_token") or "").strip()
     frm = (settings.get("whatsapp_from") or "").strip()
     if not (sid and token and frm):
-        return (False, "WhatsApp keys/from number not added — message simulated")
+        return (False, "Twilio WhatsApp keys/from number not added — message simulated", "")
     if not frm.startswith("whatsapp:"):
         frm = "whatsapp:" + _e164(frm)
-    ok, payload = _twilio_post(settings, "Messages.json",
-        {"To": "whatsapp:" + _e164(to_number), "From": frm, "Body": body})
+    data = {"To": "whatsapp:" + _e164(to_number), "From": frm}
+    content_sid = str(settings.get(TWILIO_CONTENT_KEYS.get(msg_type, "")) or "").strip()
+    if content_sid:
+        data["ContentSid"] = content_sid
+        data["ContentVariables"] = json.dumps(
+            {"1": str(var1 or "")[:200], "2": str(var2 or "")[:200],
+             "3": str(var3 or "")[:200]})
+    else:
+        data["Body"] = body
+    if status_callback:
+        data["StatusCallback"] = status_callback
+    ok, payload = _twilio_post(settings, "Messages.json", data)
     if ok:
-        return (True, f"Twilio WhatsApp SID {payload.get('sid','')} status {payload.get('status','')}")
-    return (False, payload)
+        return (True, f"Twilio WhatsApp SID {payload.get('sid','')} status {payload.get('status','')}",
+                str(payload.get("sid") or ""))
+    return (False, f"Twilio WhatsApp: {payload}", "")
+
+def send_message(settings, to_number, body, msg_type="Custom",
+                 var1="", var2="", var3="", status_callback=None,
+                 force_channel=None):
+    """Abhi sirf WhatsApp jata hai (SMS/call band hai, backend code
+    andar rakha hai). Provider MSG91 ya Twilio, Settings se chuna hua.
+    Returns dict: ok, detail, label, provider, provider_msg_id, simulated."""
+    if whatsapp_provider_name(settings) == "msg91":
+        ok, detail, msg_id = try_msg91_whatsapp(
+            settings, to_number, msg_type, var1, var2, var3)
+        provider = "MSG91"
+    else:
+        ok, detail, msg_id = try_twilio_whatsapp(
+            settings, to_number, body, status_callback,
+            msg_type=msg_type, var1=var1, var2=var2, var3=var3)
+        provider = "Twilio"
+    return {"ok": ok, "detail": detail, "label": "Real WhatsApp",
+            "provider": provider, "provider_msg_id": msg_id,
+            "simulated": (not ok and "simulated" in detail.lower())}
+
+def status_callback_url(settings, request_base=""):
+    base = str((settings or {}).get("call_public_url") or "").strip().rstrip("/")
+    if not base:
+        base = str(request_base or "").strip().rstrip("/")
+    return base + "/webhook/twilio/message-status" if base else None
 
 def send_via_channel(settings, to_number, body):
-    """Send on the hospital's chosen channel. Returns (ok, detail, label)
-    where label is 'Real SMS' or 'Real WhatsApp' for honest status text."""
-    if (settings.get("message_channel") or "sms").strip().lower() == "whatsapp":
-        ok, detail = try_twilio_whatsapp(settings, to_number, body)
-        return ok, detail, "Real WhatsApp"
-    ok, detail = try_twilio_sms(settings, to_number, body)
-    return ok, detail, "Real SMS"
+    """Purana 3-tuple wala rasta (tests/compat ke liye)."""
+    r = send_message(settings, to_number, body)
+    return r["ok"], r["detail"], r["label"]
 
 def message_status(ok, detail, label):
     if ok:
@@ -647,8 +856,11 @@ def notify_doctor_alert(conn, hid, patient, alert_id, alert_text, sess=None):
         settings = get_settings(conn, hid)
         body = (f"RED ALERT - {h['name']}: {patient['name']} ({patient['patient_id']}) - "
                 f"{alert_text} Dashboard khol kar dekhein.")
-        ok, detail, label = send_via_channel(settings, mobile, body)
-        status = message_status(ok, detail, label)
+        r = send_message(settings, mobile, body, msg_type="Alert",
+                         var1=first_name(patient["name"]), var2=h["name"],
+                         var3=f"{patient['patient_id']}: {alert_text}"[:200],
+                         status_callback=status_callback_url(settings))
+        detail, status = r["detail"], message_status(r["ok"], r["detail"], r["label"])
     conn.execute("UPDATE alerts SET notified_status=?, notified_at=? WHERE id=?",
                  (status, now_iso(), alert_id))
     log_activity(conn, hid, "System",
@@ -753,17 +965,39 @@ def monthly_report(conn, hid):
     nxt = (today_d.replace(day=28) + timedelta(days=4)).replace(day=1).isoformat()
     def count(sql, params):
         return conn.execute(sql, params).fetchone()["c"]
-    msgs = {"real": 0, "simulated": 0, "failed": 0}
+    msgs = {"real": 0, "simulated": 0, "failed": 0, "delivered": 0}
+    sms_attempted = whatsapp_attempted = 0
     for r in conn.execute(
             "SELECT status, COUNT(*) c FROM messages WHERE hospital_pk=? "
             "AND created_at>=? AND created_at<? GROUP BY status", (hid, start, nxt)):
         st = r["status"] or ""
-        if st.startswith("Sent (Real"):
+        if st.startswith("Delivered (Real"):
+            msgs["real"] += r["c"]; msgs["delivered"] += r["c"]
+        elif st.startswith("Sent (Real"):
             msgs["real"] += r["c"]
         elif st == "Sent (Simulated)":
             msgs["simulated"] += r["c"]
         elif st.startswith("Failed"):
             msgs["failed"] += r["c"]
+        if "(Real SMS)" in st:
+            sms_attempted += r["c"]
+        elif "(Real WhatsApp)" in st:
+            whatsapp_attempted += r["c"]
+    call_minutes = 0.0
+    try:
+        row = conn.execute(
+            "SELECT COALESCE(SUM(duration_sec),0) s FROM calls WHERE hospital_pk=? "
+            "AND created_at>=? AND created_at<? AND channel LIKE 'Real Call%'",
+            (hid, start, nxt)).fetchone()
+        call_minutes = round((row["s"] or 0) / 60.0, 2)
+    except Exception:
+        call_minutes = 0.0
+    try:
+        _settings = get_settings(conn, hid)
+    except Exception:
+        _settings = {}
+    estimate = cost_estimate(0, whatsapp_attempted, 0, {
+        "whatsapp": _settings.get("rate_whatsapp")})
     return {
         "month": start[:7], "messages": msgs,
         # Follow-up paribhasha (doctor ko confuse na kare isliye saaf):
@@ -788,7 +1022,40 @@ def monthly_report(conn, hid):
             "AND created_at>=? AND created_at<?", (hid, start, nxt)),
         "calls": count("SELECT COUNT(*) c FROM calls WHERE hospital_pk=? "
             "AND created_at>=? AND created_at<?", (hid, start, nxt)),
+        # Kharcha sirf andaaz (estimate) hai, asal bill nahi. Rate
+        # Settings me na bhara ho toh estimate None + saaf note.
+        "cost_estimate": estimate,
+        "cost_note": (None if estimate is not None else
+                      "Rate Settings me nahi bhara — kharcha andaaz nahi dikh raha."),
     }
+
+def _rate_value(v):
+    try:
+        f = float(str(v).strip())
+    except Exception:
+        return None
+    return f if 0 <= f <= 1000 else None
+
+def cost_estimate(sms_count, whatsapp_count, call_minutes, rates):
+    """Mahine ke kharche ka ANDAAZ (asal bill nahi). Jis cheez ka
+    istemal hua uska rate na bhara ho toh None — aadha andaaz
+    dikhana galat hoga."""
+    rates = rates or {}
+    total = 0.0
+    for count_v, key in ((sms_count, "sms"), (whatsapp_count, "whatsapp"),
+                         (call_minutes, "call_minute")):
+        if count_v:
+            rate = _rate_value(rates.get(key))
+            if rate is None:
+                return None
+            total += count_v * rate
+    if not (sms_count or whatsapp_count or call_minutes):
+        if all(_rate_value(rates.get(k)) is None
+               for k in ("sms", "whatsapp", "call_minute")):
+            return None
+    return {"amount": round(total, 2), "sms_count": sms_count,
+            "whatsapp_count": whatsapp_count, "call_minutes": call_minutes,
+            "label": "Estimate (andaaz) — asal bill provider ka hoga"}
 
 def patient_dict(r):
     d = dict(r)
@@ -830,10 +1097,35 @@ def next_medicine_datetime(times, medicine_end, after=None):
                 return cand
     return None
 
+def followup_reminder_times(fu_dt, now=None):
+    """Follow-up reminder ke sahi time: ek din pehle shaam 7 baje aur
+    follow-up wale din subah 8 baje. Jo time beet gaya ya follow-up
+    ke baad padta hai, wo nahi. Follow-up aaj hi hai aur 2 ghante se
+    zyada baki hai toh ek reminder 2 ghante pehle. Beeta hua
+    follow-up = koi reminder nahi."""
+    fu = parse_dt(fu_dt) if isinstance(fu_dt, str) else fu_dt
+    if not fu:
+        return []
+    now = now or now_dt()
+    if fu <= now:
+        return []
+    if fu.date() == now.date():
+        return [fu - timedelta(hours=2)] if fu - now > timedelta(hours=2) else []
+    prev_evening = datetime(fu.year, fu.month, fu.day, 19, 0) - timedelta(days=1)
+    same_morning = datetime(fu.year, fu.month, fu.day, 8, 0)
+    return [t for t in (prev_evening, same_morning) if now < t < fu]
+
 def schedule_auto_message(conn, patient, mtype, body, when):
     if not when:
         return None
     when_iso = when.isoformat(timespec="seconds") if isinstance(when, datetime) else str(when)
+    # Dedupe: ek hi patient/type/time ka dusra Scheduled message nahi.
+    dup = conn.execute(
+        "SELECT id FROM messages WHERE patient_pk=? AND type=? "
+        "AND status='Scheduled' AND scheduled_at=? LIMIT 1",
+        (patient["id"], mtype, when_iso)).fetchone()
+    if dup:
+        return dup["id"]
     cur = conn.execute("""INSERT INTO messages(hospital_pk,patient_pk,patient_id,type,body,status,automatic,scheduled_at,created_by,created_at)
       VALUES(?,?,?,?,?,'Scheduled',1,?,'System',?)""",
       (patient["hospital_pk"], patient["id"], patient["patient_id"], mtype, body, when_iso, now_iso()))
@@ -859,9 +1151,9 @@ def schedule_patient_auto(conn, patient_pk, replace_future=False):
         schedule_auto_message(conn, p, "Medicine Reminder",
             message_template(p["language"], "Medicine Reminder", first, hospital_name, p["disease"]), nxt)
     fu = parse_dt(p["followup_at"])
-    if fu and fu > now_dt():
+    for when in followup_reminder_times(fu, now_dt()):
         schedule_auto_message(conn, p, "Follow-up",
-            message_template(p["language"], "Follow-up", first, hospital_name), fu)
+            message_template(p["language"], "Follow-up", first, hospital_name), when)
 
 def process_due_messages():
     conn = db()
@@ -897,10 +1189,20 @@ def process_due_messages():
                 conn.commit()
                 continue
             settings = get_settings(conn, row["hospital_pk"])
-            ok, detail, label = send_via_channel(settings, row["patient_mobile"], row["body"])
-            status = message_status(ok, detail, label)
-            conn.execute("UPDATE messages SET status=?, sent_at=?, claimed_at=NULL, last_error=? WHERE id=?",
-                         (status, now_iso(), detail, row["id"]))
+            _h = conn.execute("SELECT name FROM hospitals WHERE id=?",
+                              (row["hospital_pk"],)).fetchone()
+            r = send_message(settings, row["patient_mobile"], row["body"],
+                             msg_type=row["type"],
+                             var1=first_name(row["patient_name"]),
+                             var2=_h["name"] if _h else "Your Hospital",
+                             var3=row["patient_disease"] or row["type"],
+                             status_callback=status_callback_url(settings))
+            detail = r["detail"]
+            status = message_status(r["ok"], detail, r["label"])
+            conn.execute("UPDATE messages SET status=?, sent_at=?, claimed_at=NULL, "
+                         "last_error=?, provider_msg_id=?, delivery_status=? WHERE id=?",
+                         (status, now_iso(), detail, r["provider_msg_id"] or None,
+                          "sent" if r["ok"] else None, row["id"]))
             if row["automatic"] and row["type"] == "Medicine Reminder" and not status.startswith("Failed"):
                 p = conn.execute("SELECT * FROM patients WHERE id=?", (row["patient_pk"],)).fetchone()
                 if p and not p["messages_off"] and p["consent"] and not p["archived"]:
@@ -1442,6 +1744,64 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_twiml("")
         finally:
             conn.close()
+    def _message_status_webhook(self):
+        """Twilio delivery status: message pahuncha ya fail hua.
+        Yahan From = clinic ka number hota hai, To = patient. Signature
+        galat = 403, kuch save nahi. Message sirf usi hospital ke andar
+        update hota hai jiska signature sahi aaya."""
+        form = self.read_form()
+        signature = self.headers.get("X-Twilio-Signature") or ""
+        from_digits = mobile_digits(form.get("From") or "")
+        conn = db()
+        try:
+            matched = None
+            for h in conn.execute("SELECT * FROM hospitals").fetchall():
+                settings = get_settings(conn, h["id"])
+                numbers = [settings.get("sms_from"), settings.get("whatsapp_from"),
+                           settings.get("call_from")]
+                if not from_digits or from_digits not in [mobile_digits(n) for n in numbers if n]:
+                    continue
+                urls = []
+                base = self.public_base_url(settings)
+                if base:
+                    urls.append(base + "/webhook/twilio/message-status")
+                req_base = self.public_base_url({})
+                if req_base and (req_base + "/webhook/twilio/message-status") not in urls:
+                    urls.append(req_base + "/webhook/twilio/message-status")
+                for token in (settings.get("sms_token"), settings.get("call_token")):
+                    if token and any(twilio_signature_valid(u, form, token, signature)
+                                     for u in urls):
+                        matched = h
+                        break
+                if matched:
+                    break
+            if not matched:
+                return self.send_twiml("", code=403)
+            sid = str(form.get("MessageSid") or form.get("SmsSid") or "").strip()
+            mstatus = str(form.get("MessageStatus") or form.get("SmsStatus") or "").strip().lower()
+            if not sid or not mstatus:
+                return self.send_twiml("")
+            msg = conn.execute(
+                "SELECT * FROM messages WHERE provider_msg_id=? AND hospital_pk=?",
+                (sid, matched["id"])).fetchone()
+            if not msg:
+                return self.send_twiml("")
+            label = "Real WhatsApp" if "WhatsApp" in (msg["status"] or "") else "Real SMS"
+            if mstatus == "delivered":
+                new_status = f"Delivered ({label})"
+            elif mstatus in ("undelivered", "failed"):
+                new_status = f"Failed ({label})"
+            elif mstatus in ("sent", "queued", "sending", "accepted"):
+                new_status = f"Sent ({label})"
+            else:
+                new_status = msg["status"]
+            conn.execute("UPDATE messages SET status=?, delivery_status=? WHERE id=?",
+                         (new_status, mstatus, msg["id"]))
+            conn.commit()
+            invalidate_dashboard(matched["id"])
+            return self.send_twiml("")
+        finally:
+            conn.close()
     def _get(self):
         parsed = urlparse(self.path); path = parsed.path
         if path == "/twiml/call":
@@ -1696,9 +2056,14 @@ class Handler(BaseHTTPRequestHandler):
                 if not self.require_doctor(sess): return
                 s = get_settings(conn, hid)
                 masked = {k: ("••••••••" if ("token" in k or "key" in k or k.endswith("_sid")) and v else v) for k,v in s.items()}
+                _tpl_keys = list(MSG91_WA_TEMPLATE_KEYS.values())
                 return self.send_json({"settings":masked, "has_sms_keys": bool(s.get("sms_sid") and s.get("sms_token") and s.get("sms_from")),
                                        "has_whatsapp_keys": bool(s.get("sms_sid") and s.get("sms_token") and s.get("whatsapp_from")),
                                        "has_call_keys": bool(s.get("call_sid") and s.get("call_token") and s.get("call_from")),
+                                       "whatsapp_provider": whatsapp_provider_name(s),
+                                       "has_msg91_keys": bool(s.get("msg91_auth_key") and s.get("msg91_whatsapp_number")),
+                                       "msg91_templates_filled": sum(1 for k in _tpl_keys if (s.get(k) or "").strip()),
+                                       "msg91_templates_total": len(_tpl_keys),
                                        "webhook_url": self.public_base_url(s) + "/webhook/twilio",
                                        "backup": backup_status()})
             if path == "/api/staff":
@@ -1726,6 +2091,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._guard(self._webhook_twilio)
         if _p == "/webhook/twilio/call-status":
             return self._guard(self._call_status_webhook)
+        if _p == "/webhook/twilio/message-status":
+            return self._guard(self._message_status_webhook)
         self._guard(self._post)
     def _post(self):
         path = urlparse(self.path).path; body = self.read_json()
@@ -1798,13 +2165,27 @@ class Handler(BaseHTTPRequestHandler):
                 h = find_hospital_for_forgot(conn, ident)
                 if h and h["mobile"]:
                     settings = get_settings(conn, h["id"])
-                    if settings.get("sms_sid") and settings.get("sms_token") and settings.get("sms_from"):
+                    _provider_ready = (
+                        (whatsapp_provider_name(settings) == "msg91"
+                         and settings.get("msg91_auth_key")
+                         and settings.get("msg91_whatsapp_number")
+                         and settings.get("msg91_wa_template_otp"))
+                        or (whatsapp_provider_name(settings) == "twilio"
+                            and settings.get("sms_sid") and settings.get("sms_token")
+                            and settings.get("whatsapp_from")))
+                    if _provider_ready:
                         otp = make_otp(conn, "forgot", ident, h["id"])
-                        ok, detail = try_twilio_sms(settings, h["mobile"],
-                            f"Voice AI Care OTP: {otp}. Hospital ID: {h['hospital_id']}. OTP is valid for {OTP_MINUTES} minutes.")
-                        if not ok:
+                        r = send_message(
+                            settings, h["mobile"],
+                            f"Voice AI Care OTP: {otp}. Hospital ID: {h['hospital_id']}. "
+                            f"OTP is valid for {OTP_MINUTES} minutes.",
+                            msg_type="OTP", var1=otp, var2=h["name"],
+                            var3=h["hospital_id"],
+                            status_callback=status_callback_url(
+                                settings, self.public_base_url(settings)))
+                        if not r["ok"]:
                             conn.execute("UPDATE otps SET used=1 WHERE kind='forgot' AND hospital_pk=? AND used=0", (h["id"],)); conn.commit()
-                return self.send_json({"ok":True,"message":"If the account exists and SMS is connected, an OTP has been sent to the hospital mobile. It is valid for 10 minutes."})
+                return self.send_json({"ok":True,"message":"If the account exists and WhatsApp is connected, an OTP has been sent on WhatsApp to the hospital mobile. It is valid for 10 minutes."})
             if path == "/api/forgot/reset":
                 ident=(body.get("identifier") or "").strip().lower()
                 err = password_ok(body.get("new_password") or "")
@@ -1824,7 +2205,7 @@ class Handler(BaseHTTPRequestHandler):
             hid = sess["hospital_pk"]; who = sess["who"]
             if path == "/api/patients":
                 if sess["role"]!="Doctor": return self.send_json({"error":"Doctor only"},403)
-                if not body.get("consent"): return self.send_json({"error":"Please tick: Patient agreed to receive AI messages."},400)
+                if not body.get("consent"): return self.send_json({"error":"Please tick: Patient agreed to receive WhatsApp messages."},400)
                 clean, err = validate_patient(body)
                 if err: return self.send_json({"error":err},400)
                 name, age, gender = clean["name"], clean["age"], clean["gender"]
@@ -2002,17 +2383,33 @@ class Handler(BaseHTTPRequestHandler):
                 if mtype not in ("Medicine Reminder","Follow-up","Report Ready","Extra Test","Condition Check","Custom"):
                     return self.send_json({"error":"Message type is not valid."},400)
                 _h = conn.execute("SELECT name FROM hospitals WHERE id=?", (hid,)).fetchone()
-                text=str(body.get("body") or "").strip() or message_template(
-                    p["language"], mtype, first_name(p["name"]),
-                    _h["name"] if _h else "Your Hospital", p["disease"])
+                _hname = _h["name"] if _h else "Your Hospital"
+                template_text = message_template(
+                    p["language"], mtype, first_name(p["name"]), _hname, p["disease"]) \
+                    if mtype != "Custom" else ""
+                text=str(body.get("body") or "").strip() or template_text
                 if not text: return self.send_json({"error":"Message text is required."},400)
                 if len(text) > 1000: return self.send_json({"error":"Message is too long (max 1000 characters)."},400)
                 settings = get_settings(conn, hid)
-                ok, detail, label = send_via_channel(settings, p["mobile"], text)
-                status = message_status(ok, detail, label)
-                conn.execute("""INSERT INTO messages(hospital_pk,patient_pk,patient_id,type,body,status,automatic,scheduled_at,created_by,created_at)
-                  VALUES(?,?,?,?,?,?,0,?,?,?)""",(hid,ppk,p["patient_id"],mtype,text,status,now_iso(),who,now_iso()))
+                if whatsapp_provider_name(settings) == "msg91":
+                    if mtype == "Custom" or text != template_text:
+                        return self.send_json({"error":"Custom message MSG91 WhatsApp template se nahi ja sakta. "
+                            "Template wala type bina badle bhejein, ya Settings me Twilio WhatsApp chunein "
+                            "(24-ghante window me aam message jayega)."},400)
+                    text = template_text
+                r = send_message(settings, p["mobile"], text, msg_type=mtype,
+                                 var1=first_name(p["name"]), var2=_hname,
+                                 var3=p["disease"] or mtype,
+                                 status_callback=status_callback_url(
+                                     settings, self.public_base_url(settings)))
+                detail, status = r["detail"], message_status(r["ok"], r["detail"], r["label"])
+                conn.execute("""INSERT INTO messages(hospital_pk,patient_pk,patient_id,type,body,status,automatic,scheduled_at,created_by,created_at,sent_at,attempts,last_error,provider_msg_id,delivery_status)
+                  VALUES(?,?,?,?,?,?,0,?,?,?,?,?,?,?,?)""",
+                  (hid,ppk,p["patient_id"],mtype,text,status,now_iso(),who,now_iso(),
+                   now_iso(),1,detail,r["provider_msg_id"] or None,
+                   "sent" if r["ok"] else None))
                 log_activity(conn,hid,who,f"Sent {mtype} message to {p['patient_id']} [{status}] {detail}",sess=sess,patient_pk=ppk,patient_id=p["patient_id"]); conn.commit()
+                invalidate_dashboard(hid)
                 return self.send_json({"ok":True,"status":status,"detail":detail})
             m = re.match(r"/api/messages/(\d+)/stop$", path)
             if m:
@@ -2021,6 +2418,51 @@ class Handler(BaseHTTPRequestHandler):
                 conn.execute("UPDATE messages SET status='Stopped' WHERE id=? AND hospital_pk=? AND status='Scheduled'", (int(m.group(1)),hid))
                 log_activity(conn,hid,who,f"Stopped scheduled message #{m.group(1)}",sess=sess,patient_pk=(_msg["patient_pk"] if _msg else None),patient_id=(_msg["patient_id"] if _msg else "")); conn.commit()
                 return self.send_json({"ok":True})
+            m = re.match(r"/api/messages/(\d+)/retry$", path)
+            if m:
+                if not self.require_doctor(sess): return
+                msg = conn.execute("SELECT * FROM messages WHERE id=? AND hospital_pk=?",
+                                   (int(m.group(1)), hid)).fetchone()
+                if not msg: return self.send_json({"error":"Message not found"},404)
+                if msg["status"] == "Sent (Simulated)":
+                    return self.send_json({"error":"Simulated message par retry nahi hota — "
+                        "pehle Settings me provider keys bharein, phir naya message bhejein."},400)
+                if not (msg["status"] or "").startswith("Failed (Real"):
+                    return self.send_json({"error":"Retry sirf fail hue real message par hota hai."},400)
+                p = conn.execute("SELECT * FROM patients WHERE id=? AND hospital_pk=?",
+                                 (msg["patient_pk"], hid)).fetchone()
+                if not p: return self.send_json({"error":"Patient not found"},404)
+                if p["archived"] or p["messages_off"] or not p["consent"]:
+                    return self.send_json({"error":"Patient archived hai, messages OFF hain, "
+                        "ya consent nahi hai — retry nahi bheja gaya."},400)
+                settings = get_settings(conn, hid)
+                _channel = "whatsapp"
+                if whatsapp_provider_name(settings) == "msg91" \
+                        and msg["type"] == "Custom":
+                    return self.send_json({"error":"Custom message MSG91 WhatsApp template se nahi ja sakta. "
+                        "Retry ke liye Settings me Twilio WhatsApp chunein."},400)
+                _h = conn.execute("SELECT name FROM hospitals WHERE id=?", (hid,)).fetchone()
+                r = send_message(settings, p["mobile"], msg["body"],
+                                 msg_type=msg["type"], force_channel=_channel,
+                                 var1=first_name(p["name"]),
+                                 var2=_h["name"] if _h else "Your Hospital",
+                                 var3=p["disease"] or msg["type"],
+                                 status_callback=status_callback_url(
+                                     settings, self.public_base_url(settings)))
+                if r["simulated"]:
+                    return self.send_json({"error":"Provider keys abhi nahi bhare — "
+                        "retry nahi bheja gaya. " + r["detail"]},400)
+                status = message_status(r["ok"], r["detail"], r["label"])
+                conn.execute("UPDATE messages SET status=?, sent_at=?, "
+                             "attempts=COALESCE(attempts,0)+1, last_error=?, "
+                             "provider_msg_id=?, delivery_status=? WHERE id=?",
+                             (status, now_iso(), r["detail"],
+                              r["provider_msg_id"] or None,
+                              "sent" if r["ok"] else None, msg["id"]))
+                log_activity(conn,hid,who,f"Retry message #{msg['id']} to {p['patient_id']} [{status}] {r['detail']}",
+                             sess=sess,patient_pk=p["id"],patient_id=p["patient_id"])
+                conn.commit(); invalidate_dashboard(hid)
+                return self.send_json({"ok":True,"status":status,"detail":r["detail"]})
             if path == "/api/reply/simulate":
                 if not self.require_doctor(sess): return
                 ppk=_clean_int(body.get("patient_pk"), 0) or 0; text=str(body.get("text") or "").strip()[:1000]
@@ -2078,9 +2520,34 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"ok":True})
             if path == "/api/settings":
                 if not self.require_doctor(sess): return
-                allowed = ["sms_provider","sms_sid","sms_token","sms_from","call_provider","call_sid","call_token","call_from","message_channel","whatsapp_from","call_public_url"]
+                allowed = ["sms_provider","sms_sid","sms_token","sms_from","call_provider","call_sid","call_token","call_from","message_channel","whatsapp_from","call_public_url",
+                           "msg91_auth_key","msg91_sender_id","msg91_template_medicine","msg91_template_followup",
+                           "msg91_template_report","msg91_template_extra_test","msg91_template_condition",
+                           "msg91_template_otp","msg91_template_alert",
+                           "rate_sms","rate_whatsapp","rate_call_minute",
+                           "whatsapp_provider","msg91_whatsapp_number",
+                           "msg91_template_language",
+                           "msg91_wa_template_medicine","msg91_wa_template_followup",
+                           "msg91_wa_template_report","msg91_wa_template_extra_test",
+                           "msg91_wa_template_condition","msg91_wa_template_alert",
+                           "msg91_wa_template_otp",
+                           "twilio_content_medicine","twilio_content_followup",
+                           "twilio_content_report","twilio_content_extra_test",
+                           "twilio_content_condition","twilio_content_alert",
+                           "twilio_content_otp"]
                 if str(body.get("message_channel") or "").strip().lower() not in ("", "sms", "whatsapp"):
                     return self.send_json({"error":"Message channel SMS ya WhatsApp hona chahiye."},400)
+                if str(body.get("whatsapp_provider") or "").strip().lower() not in ("", "twilio", "msg91"):
+                    return self.send_json({"error":"WhatsApp Provider MSG91 ya Twilio hona chahiye."},400)
+                if str(body.get("msg91_template_language") or "").strip().lower() not in ("", "hi", "en"):
+                    return self.send_json({"error":"Template Language hi ya en hona chahiye."},400)
+                _sender = str(body.get("msg91_sender_id") or "").strip()
+                if _sender and not re.fullmatch(r"[A-Za-z0-9]{6}", _sender):
+                    return self.send_json({"error":"MSG91 Sender ID 6 akshar/number ka DLT header hota hai (jaise SEVAHS)."},400)
+                for _rk in ("rate_sms", "rate_whatsapp", "rate_call_minute"):
+                    _rv = str(body.get(_rk) or "").strip()
+                    if _rv and _rate_value(_rv) is None:
+                        return self.send_json({"error":"Rate sahi number me bharein (jaise 0.25)."},400)
                 for k in allowed:
                     v = str(body.get(k) or "").strip()[:200]
                     if v and "••••" not in v:
@@ -2100,22 +2567,36 @@ class Handler(BaseHTTPRequestHandler):
                 s = get_settings(conn, hid)
                 to = (body.get("to") or "").strip()
                 if not to: return self.send_json({"ok":False,"message":"Enter a mobile number to send the test SMS to."})
-                ok, detail = try_twilio_sms(s, to, "Voice AI Care test SMS from your hospital laptop app.")
-                log_activity(conn,hid,who,f"Test SMS to {to}: {detail}",sess=sess); conn.commit()
-                if ok: return self.send_json({"ok":True,"message":"Real test SMS sent. "+detail})
-                if "Keys not added" in detail:
-                    return self.send_json({"ok":False,"message":"Keys not added — message simulated. Add Twilio SID, token and from-number above, Save, then test again."})
+                _h = conn.execute("SELECT name FROM hospitals WHERE id=?", (hid,)).fetchone()
+                r = send_message(s, to, "Voice AI Care test SMS from your hospital app.",
+                                 msg_type="Condition Check", var1="Test",
+                                 var2=_h["name"] if _h else "Your Hospital",
+                                 var3="Test SMS", force_channel="sms",
+                                 status_callback=status_callback_url(
+                                     s, self.public_base_url(s)))
+                detail = r["detail"]
+                log_activity(conn,hid,who,f"Test SMS ({r['provider']}) to {to}: {detail}",sess=sess); conn.commit()
+                if r["ok"]: return self.send_json({"ok":True,"message":f"Real test SMS sent via {r['provider']}. "+detail})
+                if r["simulated"]:
+                    return self.send_json({"ok":False,"message":"Keys/template nahi bhare — message simulated. "+detail})
                 return self.send_json({"ok":False,"message":"Real SMS failed. "+detail})
             if path == "/api/settings/test-whatsapp":
                 if not self.require_doctor(sess): return
                 s = get_settings(conn, hid)
                 to = (body.get("to") or "").strip()
                 if not to: return self.send_json({"ok":False,"message":"Enter a mobile number to send the test WhatsApp to."})
-                ok, detail = try_twilio_whatsapp(s, to, "Voice AI Care test WhatsApp from your hospital app.")
-                log_activity(conn,hid,who,f"Test WhatsApp to {to}: {detail}",sess=sess); conn.commit()
-                if ok: return self.send_json({"ok":True,"message":"Real test WhatsApp sent. "+detail})
-                if "simulated" in detail.lower():
-                    return self.send_json({"ok":False,"message":"WhatsApp keys/from number not added — message simulated. Twilio SID, token aur WhatsApp From number bhar kar Save karein."})
+                _h = conn.execute("SELECT name FROM hospitals WHERE id=?", (hid,)).fetchone()
+                r = send_message(s, to, "Voice AI Care test WhatsApp from your hospital app.",
+                                 msg_type="Condition Check", var1="Test",
+                                 var2=_h["name"] if _h else "Your Hospital",
+                                 var3="Test WhatsApp",
+                                 status_callback=status_callback_url(
+                                     s, self.public_base_url(s)))
+                detail = r["detail"]
+                log_activity(conn,hid,who,f"Test WhatsApp ({r['provider']}) to {to}: {detail}",sess=sess); conn.commit()
+                if r["ok"]: return self.send_json({"ok":True,"message":f"Real test WhatsApp sent via {r['provider']}. "+detail})
+                if r["simulated"]:
+                    return self.send_json({"ok":False,"message":"WhatsApp keys/template nahi bhare — message simulated. "+detail})
                 return self.send_json({"ok":False,"message":"Real WhatsApp failed. "+detail})
             if path == "/api/hospital/profile":
                 if not self.require_doctor(sess): return
@@ -2863,7 +3344,7 @@ body.light.inapp .sidetoggle{background:#fff;color:#6D28D9}
       <p class="muted small" id="newHospitalHint" style="margin-top:8px">New hospital? <a href="#" onclick="showAuth('register');return false" style="color:#C084FC;font-weight:650">Create account below</a></p>
     </div>
     <div id="authForgot" class="hidden">
-      <p class="muted small" style="margin:0 0 10px">Enter your Gmail, mobile number or Hospital ID. If SMS is connected, a 6-digit OTP will be sent to the hospital mobile.</p>
+      <p class="muted small" style="margin:0 0 10px">Enter your Gmail, mobile number or Hospital ID. If WhatsApp is connected, a 6-digit OTP will be sent on WhatsApp to the hospital mobile.</p>
       <label>Gmail / Mobile Number (or Hospital ID)</label><input id="f_id">
       <button class="btn alt" onclick="forgotReq()">Send OTP</button>
       <div class="ok" id="forgotOtpMsg"></div>
@@ -2941,15 +3422,14 @@ body.light.inapp .sidetoggle{background:#fff;color:#6D28D9}
   </div>
   <!-- DASHBOARD -->
   <section id="page-dashboard" class="page">
-    <div class="hero-card silk"><span class="eyebrow violet" style="position:relative;z-index:1">Dashboard · Today</span><div class="hero-namewrap"><div class="hosp-mono" aria-hidden="true"><img id="hospLogo" class="hosp-logo hidden" alt="Hospital logo"><span id="hospMonoTxt">H</span></div><h3 id="hospName">Hospital</h3></div><div class="hero-rule"></div><div class="hero-chips" id="hospChips"></div><p class="small hero-tag" style="opacity:.9">Today at a glance — messages, calls, follow-ups and alerts.</p></div>
-    <div class="marquee"><div class="marquee-track">Medicine Reminders &nbsp;·&nbsp; Follow-up Care &nbsp;·&nbsp; Report Alerts &nbsp;·&nbsp; Voice Calls &nbsp;·&nbsp; Red Alerts Only When Needed &nbsp;·&nbsp; Medicine Reminders &nbsp;·&nbsp; Follow-up Care &nbsp;·&nbsp; Report Alerts &nbsp;·&nbsp; Voice Calls &nbsp;·&nbsp; Red Alerts Only When Needed &nbsp;·&nbsp;</div></div>
-    <div class="grid g6" style="margin-top:18px">
+    <div class="hero-card silk"><span class="eyebrow violet" style="position:relative;z-index:1">Dashboard · Today</span><div class="hero-namewrap"><div class="hosp-mono" aria-hidden="true"><img id="hospLogo" class="hosp-logo hidden" alt="Hospital logo"><span id="hospMonoTxt">H</span></div><h3 id="hospName">Hospital</h3></div><div class="hero-rule"></div><div class="hero-chips" id="hospChips"></div><p class="small hero-tag" style="opacity:.9">Today at a glance — WhatsApp messages, follow-ups and alerts.</p></div>
+    <div class="marquee"><div class="marquee-track">Medicine Reminders &nbsp;·&nbsp; Follow-up Care &nbsp;·&nbsp; Report Alerts &nbsp;·&nbsp; WhatsApp Reminders &nbsp;·&nbsp; Red Alerts Only When Needed &nbsp;·&nbsp; Medicine Reminders &nbsp;·&nbsp; Follow-up Care &nbsp;·&nbsp; Report Alerts &nbsp;·&nbsp; WhatsApp Reminders &nbsp;·&nbsp; Red Alerts Only When Needed &nbsp;·&nbsp;</div></div>
+    <div class="grid g6" style="margin-top:18px;grid-template-columns:repeat(5,minmax(0,1fr))">
       <div class="stat s-teal clickable" title="Open Patients" onclick="showPage('patients')"><i class="stat-num">01</i><b id="stPatients">0</b><span>Total Patients</span></div>
       <div class="stat s-blue clickable" title="Open Messages" onclick="showPage('messages')"><i class="stat-num">02</i><b id="stMsg">0</b><span>Messages Today</span></div>
       <div class="stat s-cyan clickable" title="Open Messages" onclick="showPage('messages')"><i class="stat-num">03</i><b id="stReplies">0</b><span>Patient Replies Today</span></div>
       <div class="stat s-orange clickable" title="Open Patients" onclick="showPage('patients')"><i class="stat-num">04</i><b id="stFu">0</b><span>Follow-ups Today</span></div>
-      <div class="stat s-violet clickable" title="Open Calls" onclick="showPage('calls')"><i class="stat-num">05</i><b id="stCalls">0</b><span>Calls Today</span></div>
-      <div class="stat s-pink clickable" title="Open Alerts" onclick="showPage('alerts')"><i class="stat-num">06</i><b id="stAlert">0</b><span>Active Red Alerts</span></div>
+      <div class="stat s-pink clickable" title="Open Alerts" onclick="showPage('alerts')"><i class="stat-num">05</i><b id="stAlert">0</b><span>Active Red Alerts</span></div>
     </div>
     <div class="glass card"><span class="eyebrow">Aaj Ka Kaam</span><h3>Today's Work</h3>
       <h4>Follow-up Today</h4><div id="todayFuList">—</div>
@@ -2962,7 +3442,7 @@ body.light.inapp .sidetoggle{background:#fff;color:#6D28D9}
       <p class="muted small">Follow-up aaya / nahi aaya is mahine ke visit record se gina jata hai — har mark ek alag visit hai, purana mit-ta nahi. Due = is mahine hue visit + is mahine due pending follow-up. Simulated messages alag dikhte hain — real nahi gine jate.</p>
       <a class="btn small alt" href="/api/export/patients.csv">Download Patients (Excel/CSV)</a>
     </div>
-    <div class="glass card"><span class="eyebrow">Today's List</span><h3>Messages Going Today</h3><div class="timeline" id="todayMsgs">—</div></div>
+    <div class="glass card"><span class="eyebrow">Today's List</span><h3>WhatsApp Going Today</h3><div class="timeline" id="todayMsgs">—</div></div>
     <div class="grid g2">
       <div class="glass card"><span class="eyebrow">Needs Attention</span><h3>Recent Red Alerts</h3><div id="alertList">No alerts.</div><button class="btn small alt" onclick="showPage('alerts')">Open Alerts Page</button></div>
       <div class="glass card"><span class="eyebrow">This Week</span><h3>Messages — Last 7 Days</h3><canvas class="chart" id="chartCanvas" width="640" height="220"></canvas><p class="muted small">How many messages were created each day.</p></div>
@@ -3039,18 +3519,18 @@ body.light.inapp .sidetoggle{background:#fff;color:#6D28D9}
 
   <!-- MESSAGES -->
   <section id="page-messages" class="page hidden">
-    <div class="pagehead"><div><span class="eyebrow">Messages</span><h2>Messages</h2><p>Compose a message, see the full log. Real SMS only when Twilio keys are added in Settings — otherwise clearly Simulated.</p></div></div>
+    <div class="pagehead"><div><span class="eyebrow">WhatsApp</span><h2>WhatsApp Messages</h2><p>Compose a WhatsApp message, see the full log. Real WhatsApp only when provider (MSG91/Twilio) keys are added in Settings — otherwise clearly Simulated.</p></div></div>
     <div class="glass card"><h3>Compose Message</h3>
       <div class="fgrid">
         <div><label>Patient</label><select id="m_patient"></select></div>
         <div><label>Type</label><select id="m_type" onchange="previewMsg()"><option>Medicine Reminder</option><option>Follow-up</option><option>Report Ready</option><option>Extra Test</option><option>Condition Check</option><option>Custom</option></select></div>
       </div>
       <label>Message Text (preview — edit if you like)</label><textarea id="m_body" rows="3"></textarea>
-      <button class="btn" onclick="composeSend()">Send Message</button>
+      <button class="btn" onclick="composeSend()">Send WhatsApp</button>
       <div class="ok" id="mOk"></div><div class="err" id="mErr"></div>
     </div>
     <div class="glass card"><h3>Message Log</h3>
-      <label>Filter by status</label><select id="m_filter" onchange="loadMsgs()"><option value="">All</option><option>Scheduled</option><option>Sent (Simulated)</option><option>Sent (Real SMS)</option><option>Failed (Real SMS)</option><option>Sent (Real WhatsApp)</option><option>Failed (Real WhatsApp)</option><option>Stopped</option></select>
+      <label>Filter by status</label><select id="m_filter" onchange="loadMsgs()"><option value="">All</option><option>Scheduled</option><option>Sent (Simulated)</option><option>Sent (Real WhatsApp)</option><option>Delivered (Real WhatsApp)</option><option>Failed (Real WhatsApp)</option><option>Stopped</option></select>
       <div style="overflow-x:auto"><table><thead><tr><th>Status</th><th>Patient</th><th>Type</th><th>Message</th><th>When</th><th>Action</th></tr></thead><tbody id="msgLog"></tbody></table></div>
     </div>
   </section>
@@ -3110,7 +3590,7 @@ body.light.inapp .sidetoggle{background:#fff;color:#6D28D9}
 
   <!-- SETTINGS -->
   <section id="page-settings" class="page hidden">
-    <div class="pagehead"><div><span class="eyebrow">Settings</span><h2>Settings</h2><p>Real SMS and calling provider keys. Without keys, everything stays clearly Simulated / Browser Test.</p></div></div>
+    <div class="pagehead"><div><span class="eyebrow">Settings</span><h2>Settings</h2><p>WhatsApp provider keys. Without keys, everything stays clearly Simulated.</p></div></div>
     <div class="glass card"><h3>Hospital Profile</h3>
       <div class="fgrid">
         <div><label>Hospital / Clinic Name</label><input id="prof_name"></div>
@@ -3128,41 +3608,53 @@ body.light.inapp .sidetoggle{background:#fff;color:#6D28D9}
       <button class="btn alt" onclick="removeLogo()">Remove Logo</button>
       <div class="ok" id="logoOk"></div><div class="err" id="logoErr"></div>
     </div>
-    <div class="glass card"><h3>Real SMS / WhatsApp — Twilio</h3>
-      <div class="fgrid">
-        <div><label>Message Channel</label><select id="set_message_channel"><option value="sms">SMS</option><option value="whatsapp">WhatsApp</option></select></div>
-        <div><label>WhatsApp From Number (Twilio WhatsApp number)</label><input id="set_whatsapp_from" placeholder="+14155238886"></div>
-      </div>
-      <p class="muted small">Channel WhatsApp chuna ho aur Twilio keys + WhatsApp From number bhara ho toh message asal WhatsApp se jayega. Warna log me honestly Simulated likhega.</p>
-      <div class="fgrid">
-        <div><label>Provider</label><input id="set_sms_provider" placeholder="Twilio"></div>
-        <div><label>Account SID</label><input id="set_sms_sid" placeholder="ACxxxxxxxx"></div>
-        <div><label>Auth Token</label><input id="set_sms_token" type="password" placeholder="••••••••"></div>
-        <div><label>From Number (Twilio number, with +country)</label><input id="set_sms_from" placeholder="+1xxxxxxxxxx"></div>
-      </div>
-      <button class="btn" onclick="saveSettings()">Save SMS Settings</button>
-      <div class="fgrid" style="margin-top:10px"><div><label>Test SMS — send to mobile</label><input id="test_sms_to" placeholder="98xxxxxxxx"></div></div>
-      <button class="btn alt" onclick="testSms()">Send Test SMS</button>
-      <button class="btn alt" onclick="testWhatsapp()">Send Test WhatsApp</button>
-      <div class="ok" id="smsOk"></div><div class="err" id="smsErr"></div>
-      <p class="muted small">When keys are saved, message sending really tries Twilio and the log shows Sent (Real SMS) or Failed (Real SMS) with the reason. Without keys the log honestly says Sent (Simulated).</p>
-      <h4>Patient Reply Webhook (Twilio)</h4>
-      <p class="muted small">Patient ke SMS/WhatsApp jawab yahin aayenge. Twilio console me apne number ki <b>Messaging webhook</b> me ye URL daalein, method <b>HTTP POST</b> rakhein:</p>
-      <p><b id="webhookUrl">—</b></p>
-      <p class="muted small">Jawab serious ho toh red alert + doctor ko notification jayega. Patient STOP bheje toh messages band, START bheje toh dobara shuru.</p>
+    <div class="glass card"><h3>Provider Checklist — WhatsApp</h3>
+      <div id="providerChecklist" class="muted small">Checklist loading…</div>
+      <p class="muted small"><b>Daam ka andaaz:</b> MSG91 WhatsApp lagbhag <b>₹500/mahina per number + Meta utility lagbhag ₹0.115/message</b>. Twilio WhatsApp me Meta charge ke upar lagbhag <b>$0.005/message</b> lagta hai.</p>
+      <p class="muted small"><b>Steps:</b> 1) Provider account banao (MSG91 ya Twilio). 2) WhatsApp Business number jodo. 3) Har message type ka template approve karwao aur Template Name/SID neeche daalo. 4) Webhook URL provider console me daalo taaki patient ke jawab aur delivery status yahan aayein.</p>
     </div>
-    <div class="glass card"><h3>Real Phone Calls — Twilio / Exotel</h3>
+    <div class="glass card"><h3>WhatsApp Provider</h3>
       <div class="fgrid">
-        <div><label>Provider</label><input id="set_call_provider" placeholder="Twilio or Exotel"></div>
-        <div><label>Account SID / API Key</label><input id="set_call_sid"></div>
-        <div><label>Auth Token</label><input id="set_call_token" type="password" placeholder="••••••••"></div>
-        <div><label>From Number (caller number)</label><input id="set_call_from" placeholder="+91xxxxxxxxxx"></div>
+        <div><label>WhatsApp Provider</label><select id="set_whatsapp_provider"><option value="msg91">MSG91</option><option value="twilio">Twilio</option></select></div>
+        <div><label>Per WhatsApp rate ₹ (estimate ke liye, optional)</label><input id="set_rate_whatsapp" placeholder="0.115"></div>
         <div><label>Public URL (optional, jaise https://voiceaicare.duckdns.org)</label><input id="set_call_public_url" placeholder="https://voiceaicare.duckdns.org"></div>
       </div>
-      <button class="btn" onclick="saveSettings()">Save Calling Settings</button>
-      <button class="btn alt" onclick="testCall()">Test Connection</button>
-      <div class="ok" id="callOk"></div><div class="err" id="callErr"></div>
-      <p class="muted small">Real Call code ready hai: keys bharne par Calls page ka Real Call button Twilio se asal call shuru karega aur fixed Hindi/Bhojpuri/Magahi script bolega. Iske liye aapko khud lena padega: paid Twilio account, Twilio phone number, aur India me SMS/WhatsApp ke liye DLT registration + approved template (WhatsApp ke liye WhatsApp sender approval bhi). Bina inke sab Simulated / Browser Test hi rahega.</p>
+      <h4>MSG91 WhatsApp</h4>
+      <div class="fgrid">
+        <div><label>MSG91 Auth Key</label><input id="set_msg91_auth_key" type="password" placeholder="••••••••"></div>
+        <div><label>Integrated WhatsApp Number</label><input id="set_msg91_whatsapp_number" placeholder="919876543210"></div>
+        <div><label>Template Language</label><select id="set_msg91_template_language"><option value="hi">Hindi (hi)</option><option value="en">English (en)</option></select></div>
+        <div><label>Template Name — Medicine Reminder</label><input id="set_msg91_wa_template_medicine"></div>
+        <div><label>Template Name — Follow-up</label><input id="set_msg91_wa_template_followup"></div>
+        <div><label>Template Name — Report Ready</label><input id="set_msg91_wa_template_report"></div>
+        <div><label>Template Name — Extra Test</label><input id="set_msg91_wa_template_extra_test"></div>
+        <div><label>Template Name — Condition Check</label><input id="set_msg91_wa_template_condition"></div>
+        <div><label>Template Name — Doctor Alert</label><input id="set_msg91_wa_template_alert"></div>
+        <div><label>Template Name — OTP (forgot password)</label><input id="set_msg91_wa_template_otp"></div>
+      </div>
+      <h4>Twilio WhatsApp</h4>
+      <div class="fgrid">
+        <div><label>Account SID</label><input id="set_sms_sid" placeholder="ACxxxxxxxx"></div>
+        <div><label>Auth Token</label><input id="set_sms_token" type="password" placeholder="••••••••"></div>
+        <div><label>WhatsApp From Number</label><input id="set_whatsapp_from" placeholder="+14155238886"></div>
+        <div><label>Content Template SID — Medicine (optional)</label><input id="set_twilio_content_medicine"></div>
+        <div><label>Content Template SID — Follow-up (optional)</label><input id="set_twilio_content_followup"></div>
+        <div><label>Content Template SID — Report Ready (optional)</label><input id="set_twilio_content_report"></div>
+        <div><label>Content Template SID — Extra Test (optional)</label><input id="set_twilio_content_extra_test"></div>
+        <div><label>Content Template SID — Condition Check (optional)</label><input id="set_twilio_content_condition"></div>
+        <div><label>Content Template SID — Doctor Alert (optional)</label><input id="set_twilio_content_alert"></div>
+        <div><label>Content Template SID — OTP (optional)</label><input id="set_twilio_content_otp"></div>
+      </div>
+      <p class="muted small">Template variable: body_1 = patient ka pehla naam (OTP me OTP code), body_2 = hospital ka naam, body_3 = bimari/report/alert jaankari. Twilio par Content Template SID na ho toh aam message jayega, jo sirf patient ke aakhiri message ke 24 ghante ke andar chalega. MSG91 par custom message nahi jata — template wala type hi chalega.</p>
+      <button class="btn" onclick="saveSettings()">Save WhatsApp Settings</button>
+      <div class="fgrid" style="margin-top:10px"><div><label>Test WhatsApp — send to mobile</label><input id="test_sms_to" placeholder="98xxxxxxxx"></div></div>
+      <button class="btn alt" onclick="testWhatsapp()">Send Test WhatsApp</button>
+      <div class="ok" id="smsOk"></div><div class="err" id="smsErr"></div>
+      <p class="muted small">Keys save hone par chune hue provider se asal WhatsApp jayega aur log me Sent/Delivered/Failed (Real WhatsApp) dikhega. Bina keys ke log honestly Sent (Simulated) kahega. MSG91 ki delivery report MSG91 panel me dikhegi.</p>
+      <h4>Patient Reply Webhook (Twilio)</h4>
+      <p class="muted small">Patient ke WhatsApp jawab yahin aayenge. Twilio console me apne number ki <b>Messaging webhook</b> me ye URL daalein, method <b>HTTP POST</b> rakhein:</p>
+      <p><b id="webhookUrl">—</b></p>
+      <p class="muted small">Jawab serious ho toh red alert + doctor ko WhatsApp notification jayega. Patient STOP bheje toh messages band, START bheje toh dobara shuru.</p>
     </div>
     <div class="glass card"><h3>Data Backup</h3>
       <p class="muted small" id="backupStatus">Backup status loading…</p>
@@ -3184,7 +3676,6 @@ const NAV=[
  ['dashboard','Dashboard','M3 12l9-9 9 9M5 10v10h5v-6h4v6h5V10'],
  ['patients','Patients','M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM23 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8'],
  ['messages','Messages','M21 11.5a8.4 8.4 0 0 1-9 8.4 8.5 8.5 0 0 1-3.8-.9L3 20l1-5.2a8.4 8.4 0 1 1 17-3.3z'],
- ['calls','Calls','M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.13.96.36 1.9.7 2.8a2 2 0 0 1-.45 2.1L8.1 9.9a16 16 0 0 0 6 6l1.3-1.25a2 2 0 0 1 2.1-.45c.9.34 1.84.57 2.8.7A2 2 0 0 1 22 16.9z'],
  ['alerts','Alerts','M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0zM12 9v4M12 17h.01'],
  ['staff','Staff','M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM19 8v6M22 11h-6'],
  ['activity','Activity','M12 8v4l3 3M12 22a10 10 0 1 1 0-20 10 10 0 0 1 0 20z'],
@@ -3195,7 +3686,7 @@ function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;',
 function err(id,msg){let e=$(id);e.textContent=msg;e.style.display=msg?'block':'none'}
 function okbox(id,msg){let e=$(id);e.textContent=msg;e.style.display=msg?'block':'none'}
 function icon(d,size){return '<svg width="'+(size||19)+'" height="'+(size||19)+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="'+d+'"/></svg>'}
-function statusChip(s){s=String(s||'');let c=s.indexOf('Sent')===0?'green':(s==='Stopped'?'red':(s==='Scheduled'?'amber':'grey'));return '<span class="badge '+c+'">'+esc(s)+'</span>'}
+function statusChip(s){s=String(s||'');let c=(s.indexOf('Sent')===0||s.indexOf('Delivered')===0)?'green':((s==='Stopped'||s.indexOf('Failed')===0)?'red':(s==='Scheduled'?'amber':'grey'));return '<span class="badge '+c+'">'+esc(s)+'</span>'}
 function initials(n){let v=(n||'?').trim().split(/\s+/).slice(0,2).map(x=>(x.match(/[A-Za-z0-9]/)||['?'])[0].toUpperCase()).join('');return esc(v||'?')}
 async function api(path,method='GET',body){
   let opt={method,headers:{'Content-Type':'application/json'}};
@@ -3358,13 +3849,13 @@ async function markOutcome(id,outcome,defaultDays){
 }
 async function loadDash(){
   if(ME&&ME.role!=='Doctor')return;
-  ['stPatients','stMsg','stReplies','stFu','stCalls','stAlert'].forEach(id=>{let el=$(id);if(el)el.classList.add('skeleton')});
+  ['stPatients','stMsg','stReplies','stFu','stAlert'].forEach(id=>{let el=$(id);if(el)el.classList.add('skeleton')});
   let d;
   try{d=await api('/api/dashboard')}finally{
-    ['stPatients','stMsg','stReplies','stFu','stCalls','stAlert'].forEach(id=>{let el=$(id);if(el)el.classList.remove('skeleton')});
+    ['stPatients','stMsg','stReplies','stFu','stAlert'].forEach(id=>{let el=$(id);if(el)el.classList.remove('skeleton')});
   }
   countUp($('stPatients'),d.patients_total);countUp($('stMsg'),d.messages_today);countUp($('stReplies'),d.replies_today);
-  countUp($('stFu'),d.followups_today);countUp($('stCalls'),d.calls_today);countUp($('stAlert'),d.active_alerts);
+  countUp($('stFu'),d.followups_today);countUp($('stAlert'),d.active_alerts);
   updateAlertBadge(d.active_alerts);
   $('alertList').innerHTML=d.alerts.length?d.alerts.slice(0,5).map(alertHtml).join(''):'<div class="empty"><b>No alerts</b>All good — nothing needs attention.</div>';
   $('todayMsgs').innerHTML=d.todays_messages.length?d.todays_messages.map(m=>'<div class="titem"><span class="badge">'+esc(m.status)+'</span> <b>'+esc(m.patient_id)+'</b> '+esc(m.type)+'<br>'+esc(m.body)+'</div>').join(''):'No messages today.';
@@ -3376,7 +3867,9 @@ async function loadDash(){
     $('monthlyReport').innerHTML=cell(m.followup_aaya,'Follow-up Aaya')+cell(m.followup_nahi_aaya,'Nahi Aaya')
       +cell(m.followup_due,'Follow-up Due (visit + pending)')+cell(m.reports_uploaded,'Reports Uploaded')
       +cell(m.messages.real,'Real Messages')+cell(m.messages.simulated,'Simulated Messages')
-      +cell(m.messages.failed,'Failed Messages')+cell(m.calls,'Calls')+cell(m.alerts,'Red Alerts');
+      +cell(m.messages.failed,'Failed Messages')+cell(m.alerts,'Red Alerts')
+      +(m.cost_estimate?cell('₹'+m.cost_estimate.amount,'Provider Kharcha — Estimate (andaaz)'):'')
+      +(m.cost_note?'<p class="muted small">'+esc(m.cost_note)+'</p>':'');
   }
   let s=await api('/api/summaries');
   $('summaryList').innerHTML=s.summaries.length?s.summaries.map(x=>'<div class="titem">'+esc(x.text)+'<br><small class="muted">'+esc(x.created_at)+'</small></div>').join(''):'No summaries yet.';
@@ -3429,7 +3922,7 @@ function renderPatients(){
   let q=(($('searchBox')||{}).value||'').trim().toLowerCase();
   let staffMode=ME&&ME.role!=='Doctor';
   if(staffMode&&!q){box.innerHTML='<div class="empty"><b>Search Patient</b>Type a Patient ID, name or mobile number above — matching patients will appear here.<br><span class="muted">Example: typing "satyam" finds "Satyam Patel".</span></div>';return}
-  if(!PATIENTS.length){box.innerHTML=staffMode?'<div class="empty"><b>No patient matches your search</b>Try a Patient ID, name or mobile number.</div>':'<div class="empty"><b>No patients yet</b>Add your first patient to start reminders, messages and calls.<br><button class="btn small green" style="margin-top:12px" onclick="showPage(\'addpatient\')">+ Add New Patient</button></div>';return}
+  if(!PATIENTS.length){box.innerHTML=staffMode?'<div class="empty"><b>No patient matches your search</b>Try a Patient ID, name or mobile number.</div>':'<div class="empty"><b>No patients yet</b>Add your first patient to start WhatsApp reminders.<br><button class="btn small green" style="margin-top:12px" onclick="showPage(\'addpatient\')">+ Add New Patient</button></div>';return}
   // Partial search: every typed word must appear somewhere in ID + name + mobile + disease.
   let words=q.split(/\s+/).filter(Boolean);
   let list=words.length?PATIENTS.filter(p=>{let h=((p.patient_id||'')+' '+(p.name||'')+' '+(p.mobile||'')+' '+(p.disease||'')).toLowerCase();return words.every(w=>h.indexOf(w)>=0)}):PATIENTS;
@@ -3464,9 +3957,9 @@ function renderPatient(){
   let activeAlerts=CURPAT.alerts.filter(a=>!a.resolved).length;
   $('patHeader').innerHTML='<div class="rowflex"><div class="avatar" style="width:72px;height:72px;font-size:26px">'+initials(p.name)+'</div><div style="flex:1;min-width:220px"><span class="eyebrow">Patient</span><h2 class="serif" style="margin:0 0 8px;font-size:34px;line-height:1.15">'+esc(p.name)+'</h2><span class="pid-label">'+esc(p.patient_id)+'</span> <span class="badge grey">'+esc(p.disease||'—')+'</span> <span class="badge">'+esc(p.language)+'</span> <span class="badge '+(p.consent?'green':'amber')+'">'+(p.consent?'Consent: Yes':'Consent: Not recorded')+'</span>'+(p.messages_off?' <span class="badge red">Messages OFF</span>':'')+(p.archived?' <span class="badge amber">Archived</span>':'')+'<div class="muted small" style="margin-top:8px">Age '+p.age+' · '+esc(p.gender)+' · Mobile '+esc(p.mobile)+'<br>Follow-up: '+esc((p.followup_at||'—').replace('T',' '))+'</div></div></div>'
   +'<div class="qstats"><div class="qstat"><b style="color:var(--teal)">'+((p.medicine_times||[]).length)+'</b><span>Medicine Times / Day</span></div><div class="qstat"><b style="color:#93C5FD">'+sentCount+'</b><span>Messages Sent</span></div><div class="qstat"><b style="color:#C084FC">'+CURPAT.calls.length+'</b><span>Calls Done</span></div><div class="qstat"><b style="color:var(--red)">'+activeAlerts+'</b><span>Active Alerts</span></div></div>'
-  +'<div style="margin-top:18px">'+((ME&&ME.role!=='Doctor')?'':'<button class="btn violet" onclick="startCallFor('+p.id+')">Call Patient</button><button class="btn green" onclick="realCall('+p.id+')">Real Call</button><button class="btn" onclick="goSendMessage('+p.id+')">Send Message</button>')+'<button class="btn alt" onclick="CURTAB=\'edit\';renderPatient()">Edit</button><button class="btn alt" onclick="printPatient()">Print Summary</button>'+((ME&&ME.role!=='Doctor')?'':(p.messages_off?'<button class="btn green" onclick="resumeAll('+p.id+')">Resume Messages</button>':'<button class="btn red" onclick="stopAll('+p.id+')">Stop All Messages</button>')+(p.archived?'<button class="btn green" onclick="archivePatient('+p.id+',false)">Unarchive</button>':'<button class="btn alt" onclick="archivePatient('+p.id+',true)">Archive Patient</button>'))+'</div>'
+  +'<div style="margin-top:18px">'+((ME&&ME.role!=='Doctor')?'':'<button class="btn" onclick="goSendMessage('+p.id+')">Send WhatsApp</button>')+'<button class="btn alt" onclick="CURTAB=\'edit\';renderPatient()">Edit</button><button class="btn alt" onclick="printPatient()">Print Summary</button>'+((ME&&ME.role!=='Doctor')?'':(p.messages_off?'<button class="btn green" onclick="resumeAll('+p.id+')">Resume Messages</button>':'<button class="btn red" onclick="stopAll('+p.id+')">Stop All Messages</button>')+(p.archived?'<button class="btn green" onclick="archivePatient('+p.id+',false)">Unarchive</button>':'<button class="btn alt" onclick="archivePatient('+p.id+',true)">Archive Patient</button>'))+'</div>'
   +((ME&&ME.role!=='Doctor')?'':'<div style="margin-top:10px"><span class="muted small">Follow-up outcome: </span>'+(p.followup_outcome?'<span class="badge '+(p.followup_outcome==='Aaya'?'green':'amber')+'">'+esc(p.followup_outcome)+'</span> ':'')+'<button class="btn small green" onclick="markOutcome('+p.id+',\'Aaya\','+(p.followup_days||7)+')">Aaya</button><button class="btn small alt" onclick="markOutcome('+p.id+',\'Nahi aaya\','+(p.followup_days||7)+')">Nahi aaya</button></div>');
-  let tabs=(ME&&ME.role!=='Doctor')?[['overview','Overview'],['medicine','Medicine'],['reports','Test Results'],['history','History'],['edit','Edit']]:[['overview','Overview'],['medicine','Medicine'],['messages','Messages'],['calls','Calls'],['reports','Test Results'],['history','History'],['edit','Edit']]; if(!tabs.some(t=>t[0]===CURTAB))CURTAB='overview';
+  let tabs=(ME&&ME.role!=='Doctor')?[['overview','Overview'],['medicine','Medicine'],['reports','Test Results'],['history','History'],['edit','Edit']]:[['overview','Overview'],['medicine','Medicine'],['messages','WhatsApp'],['reports','Test Results'],['history','History'],['edit','Edit']]; if(!tabs.some(t=>t[0]===CURTAB))CURTAB='overview';
   $('patTabs').innerHTML=tabs.map(t=>'<div class="ptab '+(CURTAB===t[0]?'on':'')+'" onclick="CURTAB=\''+t[0]+'\';renderPatient()">'+t[1]+'</div>').join('');
   let b=$('patTabBody');
   if(CURTAB==='overview'){
@@ -3484,7 +3977,7 @@ function renderPatient(){
     let todaysReplies=CURPAT.summaries.filter(x=>String(x.created_at||'').slice(0,10)===todayStr);
     b.innerHTML='<div class="glass card"><span class="eyebrow">Medicine</span><h3>Medicine Schedule</h3><p class="muted">Time only — no medicine name, as designed. Up to 3 times a day.</p>'+((p.medicine_times||[]).length?'<div class="grid g3">'+(p.medicine_times||[]).map((t,i)=>'<div class="stat s-teal"><b>'+esc(t)+'</b><span>Time '+(i+1)+'</span></div>').join('')+'</div>':'<div class="empty"><b>No medicine times set</b>Add times from the Edit tab.</div>')+'<p style="margin-top:16px">Medicine till (kab tak): <b>'+esc(p.medicine_end||'—')+'</b></p><button class="btn small alt" onclick="CURTAB=\'edit\';renderPatient()">Edit Medicine Times</button><h4>Today\'s Medicine Reminders</h4>'+(todaysRem.length?todaysRem.map(m=>'<div class="titem">'+statusChip(m.status)+' '+esc(m.body)+'<br><small class="muted">'+esc(m.scheduled_at||m.created_at)+'</small></div>').join(''):'<p class="muted">No medicine reminder scheduled for today.</p>')+'<h4>Patient Replies Today</h4>'+(todaysReplies.length?todaysReplies.map(x=>'<div class="titem">'+esc(x.text)+'<br><small class="muted">'+esc(x.created_at)+'</small></div>').join(''):'<p class="muted">No reply recorded today yet.</p>')+'</div>';
   } else if(CURTAB==='messages'){
-    b.innerHTML='<div class="glass card"><span class="eyebrow">Messages</span><h3>Message Log — this patient</h3><div style="margin-bottom:14px">'+['Medicine Reminder','Follow-up','Report Ready','Extra Test','Condition Check'].map(t=>'<button class="btn small alt" onclick="sendMsg('+p.id+',\''+t+'\')">'+t+'</button>').join('')+'<button class="btn small alt" onclick="customMsg('+p.id+')">Custom</button></div>'+(CURPAT.messages.length?CURPAT.messages.map(m=>'<div class="titem">'+statusChip(m.status)+' <b>'+esc(m.type)+'</b>'+(m.automatic?' (auto)':'')+'<br>'+esc(m.body)+'<br><small class="muted">'+esc(m.created_at)+'</small>'+(m.status==='Scheduled'?' <button class="btn small red" onclick="stopMsg('+m.id+')">Stop</button>':'')+'</div>').join(''):'<div class="empty"><b>No messages yet</b>Use the buttons above to send the first message.</div>')+'</div>';
+    b.innerHTML='<div class="glass card"><span class="eyebrow">WhatsApp</span><h3>WhatsApp Log — this patient</h3><div style="margin-bottom:14px">'+['Medicine Reminder','Follow-up','Report Ready','Extra Test','Condition Check'].map(t=>'<button class="btn small alt" onclick="sendMsg('+p.id+',\''+t+'\')">'+t+'</button>').join('')+'<button class="btn small alt" onclick="customMsg('+p.id+')">Custom</button></div>'+(CURPAT.messages.length?CURPAT.messages.map(m=>'<div class="titem">'+statusChip(m.status)+' <b>'+esc(m.type)+'</b>'+(m.automatic?' (auto)':'')+'<br>'+esc(m.body)+'<br><small class="muted">'+esc(m.created_at)+'</small>'+(m.status==='Scheduled'?' <button class="btn small red" onclick="stopMsg('+m.id+')">Stop</button>':'')+(m.status.indexOf('Failed (Real')===0?' <button class="btn small green" onclick="retryMsg('+m.id+')">Retry</button>':'')+'</div>').join(''):'<div class="empty"><b>No messages yet</b>Use the buttons above to send the first message.</div>')+'</div>';
   } else if(CURTAB==='calls'){
     b.innerHTML='<div class="glass card"><span class="eyebrow">Voice Calls</span><h3>Call Log — this patient</h3><button class="btn violet" onclick="startCallFor('+p.id+')">Call Patient</button>'+(CURPAT.calls.length?CURPAT.calls.map(callHtml).join(''):'<div class="empty" style="margin-top:16px"><b>No calls yet</b>Press Call Patient to start the first voice call test.</div>')+'</div>';
   } else if(CURTAB==='reports'){
@@ -3560,9 +4053,10 @@ async function composeSend(){
 async function loadMsgs(){
   let d=await api('/api/messages');let f=$('m_filter')?$('m_filter').value:'';
   let rows=d.messages.filter(m=>!f||m.status===f);
-  $('msgLog').innerHTML=rows.length?rows.map(m=>'<tr><td>'+statusChip(m.status)+'</td><td><b>'+esc(m.patient_id)+'</b></td><td>'+esc(m.type)+(m.automatic?' (auto)':'')+'</td><td>'+esc(m.body)+'</td><td class="small muted">'+esc(m.created_at)+'</td><td>'+(m.status==='Scheduled'?'<button class="btn small red" onclick="stopMsg('+m.id+')">Stop</button>':'')+'</td></tr>').join(''):'<tr><td colspan="6">No messages.</td></tr>';
+  $('msgLog').innerHTML=rows.length?rows.map(m=>'<tr><td>'+statusChip(m.status)+'</td><td><b>'+esc(m.patient_id)+'</b></td><td>'+esc(m.type)+(m.automatic?' (auto)':'')+'</td><td>'+esc(m.body)+'</td><td class="small muted">'+esc(m.created_at)+'</td><td>'+(m.status==='Scheduled'?'<button class="btn small red" onclick="stopMsg('+m.id+')">Stop</button>':'')+(m.status.indexOf('Failed (Real')===0?'<button class="btn small green" onclick="retryMsg('+m.id+')">Retry</button>':'')+'</td></tr>').join(''):'<tr><td colspan="6">No messages.</td></tr>';
 }
 async function stopMsg(id){await api('/api/messages/'+id+'/stop','POST',{});loadMsgs();if(CURPAT)openPatient(CURPAT.patient.id)}
+async function retryMsg(id){try{let d=await api('/api/messages/'+id+'/retry','POST',{});alert('Retry — '+d.status+'. '+d.detail);loadMsgs();if(CURPAT)openPatient(CURPAT.patient.id);loadDash()}catch(e){alert(e.message)}}
 /* ---------- Calls ---------- */
 function callHtml(c){
   let tr=[];try{tr=JSON.parse(c.transcript||'[]')}catch(e){}
@@ -3728,15 +4222,21 @@ async function loadAct(){let d=await api('/api/activity');$('actList').innerHTML
 function showBackup(b){let el=$('backupStatus');if(!el)return;el.textContent=b&&b.last_backup?('Last backup: '+b.last_backup+' · '+String(b.modified_at||'').replace('T',' ')+' · '+b.count+' backup(s) kept'):'No backup created yet.'}
 async function loadSettings(){
   let d=await api('/api/settings');let s=d.settings||{};
-  ['sms_provider','sms_sid','sms_token','sms_from','call_provider','call_sid','call_token','call_from','message_channel','whatsapp_from','call_public_url'].forEach(k=>{let el=$('set_'+k);if(el&&s[k])el.value=s[k]});
+  ['whatsapp_provider','msg91_auth_key','msg91_whatsapp_number','msg91_template_language','msg91_wa_template_medicine','msg91_wa_template_followup','msg91_wa_template_report','msg91_wa_template_extra_test','msg91_wa_template_condition','msg91_wa_template_alert','msg91_wa_template_otp','sms_sid','sms_token','whatsapp_from','twilio_content_medicine','twilio_content_followup','twilio_content_report','twilio_content_extra_test','twilio_content_condition','twilio_content_alert','twilio_content_otp','rate_whatsapp','call_public_url'].forEach(k=>{let el=$('set_'+k);if(el&&s[k])el.value=s[k]});
   applyHospital();
   if($('webhookUrl'))$('webhookUrl').textContent=d.webhook_url||'—';
+  let pc=$('providerChecklist');
+  if(pc){let tick=b=>b?'✅':'⬜';
+pc.innerHTML='<div>'+tick(d.whatsapp_provider==='msg91'?d.has_msg91_keys:d.has_whatsapp_keys)+' WhatsApp provider ('+esc(d.whatsapp_provider==='msg91'?'MSG91':'Twilio')+') '+(d.whatsapp_provider==='msg91'?(d.has_msg91_keys?'Auth Key + number bhare hain':'Auth Key + Integrated Number daalo'):(d.has_whatsapp_keys?'keys bhare hain':'SID/token/WhatsApp number daalo'))+'</div>'
+    +'<div>'+tick(d.msg91_templates_filled>0)+' MSG91 WhatsApp Template Name: '+d.msg91_templates_filled+'/'+d.msg91_templates_total+' bhare hain</div>'
+    +'<div>'+tick(!!d.webhook_url)+' Patient reply webhook URL: <b>'+esc(d.webhook_url||'—')+'</b> — Twilio console me Messaging webhook me daalo (HTTP POST)</div>'
+    +'<div>⬜ WhatsApp Business number jodna + template approve karwana — ye provider ki website par hoga, bina iske real WhatsApp nahi chalega</div>';}
   showBackup(d.backup);
 }
 async function runBackup(){err('backupErr','');okbox('backupOk','');try{let d=await api('/api/backup/run','POST',{});showBackup(d.backup);okbox('backupOk','Backup created.')}catch(e){err('backupErr',e.message)}}
 async function saveSettings(){
-  let body={};['sms_provider','sms_sid','sms_token','sms_from','call_provider','call_sid','call_token','call_from','message_channel','whatsapp_from','call_public_url'].forEach(k=>{let el=$('set_'+k);body[k]=el?el.value:''});
-  await api('/api/settings','POST',body);okbox('smsOk','Settings saved.');okbox('callOk','Settings saved.');loadSettings();
+  let body={};['whatsapp_provider','msg91_auth_key','msg91_whatsapp_number','msg91_template_language','msg91_wa_template_medicine','msg91_wa_template_followup','msg91_wa_template_report','msg91_wa_template_extra_test','msg91_wa_template_condition','msg91_wa_template_alert','msg91_wa_template_otp','sms_sid','sms_token','whatsapp_from','twilio_content_medicine','twilio_content_followup','twilio_content_report','twilio_content_extra_test','twilio_content_condition','twilio_content_alert','twilio_content_otp','rate_whatsapp','call_public_url'].forEach(k=>{let el=$('set_'+k);body[k]=el?el.value:''});
+  await api('/api/settings','POST',body);okbox('smsOk','Settings saved.');loadSettings();
 }
 async function testSms(){
   err('smsErr','');okbox('smsOk','');
