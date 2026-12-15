@@ -228,12 +228,30 @@ class CsvAndChannelTests(unittest.TestCase):
         self.assertEqual(label, "Real WhatsApp")
         self.assertEqual(app.message_status(ok, detail, label), "Sent (Simulated)")
 
-    def test_whatsapp_only_without_keys_is_simulated(self):
-        # Ab sirf WhatsApp jata hai — SMS channel nahi hai.
+    def test_default_channel_whatsapp_without_keys_is_simulated(self):
+        # Default/main channel WhatsApp hai; SMS hataya nahi gaya hai.
+        self.assertEqual(app.message_channel({}), "whatsapp")
         ok, detail, label = app.send_via_channel({}, "9876543210", "Namaste")
         self.assertFalse(ok)
         self.assertEqual(label, "Real WhatsApp")
         self.assertEqual(app.message_status(ok, detail, label), "Sent (Simulated)")
+
+    def test_sms_channel_without_keys_is_simulated(self):
+        self.assertEqual(app.message_channel({"message_channel": "sms"}), "sms")
+        ok, detail, label = app.send_via_channel(
+            {"message_channel": "sms"}, "9876543210", "Namaste")
+        self.assertFalse(ok)
+        self.assertEqual(label, "Real SMS")
+        self.assertEqual(app.message_status(ok, detail, label), "Sent (Simulated)")
+
+    def test_force_channel_sms_and_whatsapp(self):
+        r = app.send_message({}, "9876543210", "x", force_channel="sms")
+        self.assertEqual(r["label"], "Real SMS")
+        self.assertTrue(r["simulated"])
+        r = app.send_message({"message_channel": "sms"}, "9876543210", "x",
+                             force_channel="whatsapp")
+        self.assertEqual(r["label"], "Real WhatsApp")
+        self.assertTrue(r["simulated"])
 
 
 class TwilioSignatureTests(unittest.TestCase):
@@ -445,17 +463,25 @@ class Msg91WhatsAppTests(unittest.TestCase):
             {"sms_sid": "ACx", "whatsapp_from": "+1415"}), "twilio")
 
 
-class WhatsAppOnlyUiTests(unittest.TestCase):
-    def test_no_sms_or_call_section_in_ui(self):
+class AllChannelsUiTests(unittest.TestCase):
+    def test_sms_call_and_whatsapp_all_in_ui(self):
+        # User ka correction: "Hatana nhi hai" — SMS aur Call screen par
+        # wapas hain, WhatsApp main/default hai.
         html = app.HTML
-        self.assertNotIn("set_sms_provider", html)
-        self.assertNotIn("set_message_channel", html)
-        self.assertNotIn("Real Phone Calls", html)
-        self.assertNotIn("['calls','Calls'", html)
-        self.assertNotIn("Send Test SMS", html)
+        self.assertIn("set_sms_provider", html)
+        self.assertIn("set_message_channel", html)
+        self.assertIn('<option value="whatsapp">WhatsApp (main)</option>', html)
+        self.assertIn("Real Phone Calls", html)
+        self.assertIn("['calls','Calls'", html)
+        self.assertIn("Send Test SMS", html)
+        self.assertIn("Send Test WhatsApp", html)
         self.assertIn("Send WhatsApp", html)
-        self.assertIn("WhatsApp Provider", html)
+        self.assertIn("Call Patient", html)
+        self.assertIn("Real Call", html)
+        self.assertIn("WhatsApp Provider (Main)", html)
         self.assertIn("msg91_wa_template_followup", html)
+        self.assertIn("set_msg91_sender_id", html)
+        self.assertIn("set_call_from", html)
 
 
 class CostEstimateTests(unittest.TestCase):
