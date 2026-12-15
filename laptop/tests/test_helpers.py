@@ -150,3 +150,85 @@ class FirstNameTests(unittest.TestCase):
         self.assertEqual(app.first_name(""), "Patient")
         self.assertEqual(app.first_name("   "), "Patient")
         self.assertEqual(app.first_name("Ramesh Kumar"), "Ramesh")
+
+
+class SeriousWordsTests(unittest.TestCase):
+    def test_roman_serious(self):
+        self.assertTrue(app.is_serious("Bukhar hai"))
+        self.assertTrue(app.is_serious("seene me dard hai"))
+        self.assertTrue(app.is_serious("saans phool raha hai"))
+
+    def test_devanagari_serious(self):
+        self.assertTrue(app.is_serious("बुखार है"))
+        self.assertTrue(app.is_serious("सांस फूल रही है"))
+        self.assertTrue(app.is_serious("उल्टी हो रही है"))
+
+    def test_negation_no_alert(self):
+        self.assertFalse(app.is_serious("bukhar nahi hai"))
+        self.assertFalse(app.is_serious("बुखार नहीं है"))
+        self.assertFalse(app.is_serious("no fever"))
+        self.assertFalse(app.is_serious("dard nahi hai, sab theek hai"))
+
+    def test_mixed_clauses_alert(self):
+        self.assertTrue(app.is_serious("bukhar hai, dard nahi hai"))
+        self.assertTrue(app.is_serious("dard nahi hai lekin bukhar hai"))
+
+    def test_negation_that_is_trouble(self):
+        self.assertTrue(app.is_serious("saans nahi aa raha"))
+        self.assertTrue(app.is_serious("सांस नहीं आ रही"))
+        self.assertTrue(app.is_serious("bukhar kam nahi ho raha"))
+
+    def test_normal_reply_no_alert(self):
+        self.assertFalse(app.is_serious("Haan dawai le li, sab theek hai"))
+        self.assertFalse(app.is_serious(""))
+
+
+class TemplateTests(unittest.TestCase):
+    def test_all_languages_all_types(self):
+        for lang in ("Hindi", "Bhojpuri", "Magahi"):
+            for mtype in ("Medicine Reminder", "Follow-up", "Report Ready",
+                          "Extra Test", "Condition Check"):
+                text = app.message_template(lang, mtype, "Ramesh", "Seva Aspatal", "Sugar")
+                self.assertIn("Ramesh", text)
+                self.assertIn("Seva Aspatal", text)
+                self.assertNotIn("{", text)
+
+    def test_languages_differ(self):
+        hindi = app.message_template("Hindi", "Follow-up", "Ramesh", "Seva")
+        bhojpuri = app.message_template("Bhojpuri", "Follow-up", "Ramesh", "Seva")
+        magahi = app.message_template("Magahi", "Follow-up", "Ramesh", "Seva")
+        self.assertEqual(len({hindi, bhojpuri, magahi}), 3)
+
+    def test_unknown_language_falls_back_hindi(self):
+        self.assertEqual(
+            app.message_template("English", "Follow-up", "Ramesh", "Seva"),
+            app.message_template("Hindi", "Follow-up", "Ramesh", "Seva"))
+
+    def test_call_scripts_all_languages(self):
+        for lang in ("Hindi", "Bhojpuri", "Magahi"):
+            self.assertEqual(len(app.CALL_SCRIPTS[lang]), 5)
+
+
+class CsvAndChannelTests(unittest.TestCase):
+    def test_csv_injection_guard(self):
+        self.assertEqual(app.csv_safe("=2+2"), "'=2+2")
+        self.assertEqual(app.csv_safe("+91"), "'+91")
+        self.assertEqual(app.csv_safe("@name"), "'@name")
+        self.assertEqual(app.csv_safe("Ramesh"), "Ramesh")
+        self.assertEqual(app.csv_safe(None), "")
+
+    def test_mobile_digits(self):
+        self.assertEqual(app.mobile_digits("+91 98765-43210"), "9876543210")
+        self.assertEqual(app.mobile_digits(""), "")
+
+    def test_whatsapp_without_keys_is_simulated(self):
+        ok, detail, label = app.send_via_channel(
+            {"message_channel": "whatsapp"}, "9876543210", "Namaste")
+        self.assertFalse(ok)
+        self.assertEqual(label, "Real WhatsApp")
+        self.assertEqual(app.message_status(ok, detail, label), "Sent (Simulated)")
+
+    def test_sms_without_keys_is_simulated(self):
+        ok, detail, label = app.send_via_channel({}, "9876543210", "Namaste")
+        self.assertFalse(ok)
+        self.assertEqual(app.message_status(ok, detail, label), "Sent (Simulated)")
