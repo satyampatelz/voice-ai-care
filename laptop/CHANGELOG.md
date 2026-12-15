@@ -2,6 +2,30 @@
 
 Notable changes to Voice AI Care. Newest first.
 
+## Clinic fayda update (15 December 2026)
+
+- Doctor red-alert notification to the hospital mobile on the chosen
+  channel (real SMS/WhatsApp with keys, honest Simulated without);
+  status saved on the alert and in the activity log.
+- Serious-word detection in Roman + Devanagari with negation handling
+  ("bukhar nahi hai" no alert, "saans nahi aa raha" alert).
+- Hindi/Bhojpuri/Magahi message templates for all five types and
+  language-matched browser call scripts (recordings stay Hindi).
+- Dashboard Today's Work list (follow-ups today, overdue, recent
+  reports), Aaya/Nahi aaya outcome marking, and a This Month report
+  (real/simulated/failed messages kept separate).
+- Patients Excel/CSV export (UTF-8 BOM, formula-injection guard),
+  backup ZIP download with manual-restore steps in the README,
+  messages Resume, patient archive/unarchive and duplicate warning.
+- Hospital profile edit (Hospital ID fixed) and logo upload.
+- V5 UI back after login: light theme toggle (default dark unchanged),
+  global patient search (Ctrl+K / `/`), print views, skeleton loading.
+- WhatsApp channel + test button and Twilio Real Call (public TwiML
+  fixed script, no patient data) — code-ready; paid provider account,
+  DLT/template and WhatsApp sender approval are still the owner's step.
+- Tests: 34 unit tests; integration and load checks recorded in the
+  build report.
+
 ## Hardening update (15 December 2026)
 
 - Many-users-at-once performance fix verified again locally

@@ -14,6 +14,45 @@
 [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md) ·
 [Deployment & backup](docs/DEPLOYMENT_AND_BACKUP.md)
 
+## Clinic fayda update (December 2026)
+
+- **Doctor ko red-alert notification** — patient reply/call me serious baat aaye toh
+  hospital mobile par usi channel (SMS/WhatsApp) se alert bheja jata hai. Keys na
+  hon toh honestly **Simulated** likha aata hai; patient ko ye message nahi jata.
+- **Serious words Hindi + negation** — Roman aur Devanagari dono samajhta hai
+  (बुखार, दर्द, सांस...). "bukhar nahi hai" / "बुखार नहीं है" / "no fever" par alert
+  nahi; "bukhar hai, dard nahi hai" par alert hai; "saans nahi aa raha" bhi alert hai.
+- **Patient ki language me message** — Hindi / Bhojpuri / Magahi, teeno ke liye
+  5 message templates (Medicine, Follow-up, Report Ready, Extra Test, Condition
+  Check) aur browser live-call script bhi usi language me. Recording wali awaaz
+  Hindi me hi hai.
+- **Aaj ka kaam + monthly report** — dashboard par aaj ke follow-up, overdue
+  follow-up aur recent reports; har row se patient khulta hai aur **Aaya / Nahi
+  aaya** mark hota hai. "This Month" report clinic ka fayda dikhati hai:
+  follow-up aaya/nahi aaya, reports, real vs simulated vs failed messages, calls, alerts.
+- **Excel/CSV download** — Patients page aur dashboard se patient list Excel me
+  khulne wali CSV me (Hindi naam sahi, formula-injection guard ke saath).
+- **Backup download** — Settings se latest backup ZIP download karo aur server se
+  alag jagah (laptop/Drive) rakho. In-app restore jaan-bujh kar nahi hai (live
+  data par risky); manual restore steps neeche hain.
+- **Messages Resume** — Stop ke baad patient detail se Resume dabao, auto
+  reminders dobara schedule ho jate hain.
+- **Patient archive + duplicate warning** — purane patient archive karo (data
+  delete nahi hota, scheduled messages rukte hain, wapas la sakte ho). Same
+  mobile + same naam/age-gender wala patient dobara add karo toh warning aati hai.
+- **Hospital profile + logo** — Settings se naam/address/mobile/email badlo
+  (Hospital ID nahi badalta) aur logo upload karo; dashboard/sidebar me dikhta hai.
+- **Light theme, global search, print, skeleton** — sun/moon toggle (default dark
+  pehle jaisa), top-bar patient search (Ctrl+K ya `/`), Print Today's List /
+  Print Summary, dashboard numbers par shimmer loading.
+- **WhatsApp + Real Call code-ready** — Settings me Message Channel SMS/WhatsApp
+  aur WhatsApp From number; keys hon toh asal WhatsApp jata hai, warna Simulated.
+  Calls page ka **Real Call** button Twilio Calls API se asal call shuru karta hai
+  (fixed script, patient data TwiML me nahi). Iske liye aapko khud lena padega:
+  paid Twilio account + number, India SMS/WhatsApp ke liye DLT registration aur
+  approved template, WhatsApp sender approval. Bina inke sab Simulated/Browser
+  Test hi rahega — kuch nakli real nahi dikhaya jata.
+
 ## Security and reliability update
 
 - **Many users at once** — connection queue, SQLite WAL mode, homepage gzip (128 KB → ~33 KB) and a short dashboard cache; local load test passes 500/500 homepage, 300/300 dashboard and 200/200 patient adds at the same time.
@@ -145,10 +184,23 @@ The **final AI voice picked by you** (female, Hindi, slow and clear) is saved in
 2. In the app: **Settings → Real SMS**, fill the fields, **Save**.
 3. Use **Send Test SMS** with your own mobile number to confirm.
 4. After that, every message send really tries Twilio. The Message Log honestly shows **Sent (Real SMS)**, **Failed (Real SMS)** with the reason, or **Sent (Simulated)** when keys are not added. Nothing is ever faked.
+5. **WhatsApp:** Settings → Message Channel = WhatsApp + WhatsApp From number (Twilio WhatsApp sender). Log me **Sent (Real WhatsApp)** / **Failed (Real WhatsApp)** / **Sent (Simulated)** honestly dikhta hai. India me DLT/template aur WhatsApp sender approval aapko provider se lena padega.
+6. **Real Call:** Settings → Real Phone Calls me calling keys bharo, app ko public HTTPS link se kholo, Calls page par **Real Call** dabao. Twilio patient ko call karke fixed script bolega. Paid Twilio number/account zaroori hai.
 
 ## Your data
 
 Patient and hospital data is saved next to `app.py` in **`voicecare.db`**. Uploaded report files are saved in **`uploads/`**. Daily backup ZIP files are saved in **`backups/`** and include the database plus uploaded reports. Provider keys are saved in the database — keep the database, uploads and backups private.
+
+**Backup download + manual restore:** Settings → **Download Latest Backup** se ZIP
+download karke server se alag jagah (laptop/Drive) rakho. Restore karna ho toh:
+1. App/service band karo (`systemctl stop voicecare` server par).
+2. Purani `voicecare.db` aur `uploads/` ki ek copy alag rakho (galti ho toh wapas).
+3. Backup ZIP kholo; usme ki `voicecare.db` ko app folder me rakho aur `uploads/`
+   folder ko wahi copy karo.
+4. File owner/permissions pehle jaise rakho, service start karo, login karke
+   patients/messages check karo.
+In-app restore button jaan-bujh kar nahi diya gaya — galat click se live data
+ud sakta hai.
 
 ## What to test
 
