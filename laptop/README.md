@@ -5,15 +5,33 @@
 - https://130-210-38-251.sslip.io
 
 > **Honest status:** there are no demo logins and no sample patients — each
-> hospital creates its own account and adds its own data. Abhi ke liye
-> sirf **WhatsApp message** rakha gaya hai (SMS aur voice call UI me nahi
-> hain; backend code andar rakha hai taaki baad me wapas la sakein). Real
-> WhatsApp ke liye paid provider (MSG91 ya Twilio) chahiye; bina provider
-> keys ke messages clearly **Simulated** dikhte hain, kuch asal me nahi jata.
+> hospital creates its own account and adds its own data. **WhatsApp main
+> channel hai (default); SMS aur voice call bhi rakhe hain — hataye nahi
+> gaye hain.** Real message/call ke liye paid provider (MSG91 ya Twilio)
+> chahiye; bina provider keys ke messages clearly **Simulated** dikhte
+> hain, kuch asal me nahi jata.
 
 **More docs:** [Security](SECURITY.md) ·
 [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md) ·
 [Deployment & backup](docs/DEPLOYMENT_AND_BACKUP.md)
+
+## Correction — SMS aur Call wapas (15 December 2026)
+
+- User ne saaf kaha **"Hatana nhi hai"** — isliye SMS aur voice call screen
+  par wapas hain: Settings me **SMS Provider** aur **Real Phone Calls**
+  section, nav me **Calls** page, patient par **Call Patient / Real Call**
+  button. **WhatsApp main/default channel hai**; Settings se channel
+  WhatsApp ya SMS chuna ja sakta hai. Scheduler, manual message aur doctor
+  alert chune hue channel se jate hain.
+- **SMS provider:** MSG91 (Auth Key, 6-akshar Sender ID, har type ka DLT
+  Template ID — lagbhag ₹0.16–0.25/SMS, DLT registration alag lagbhag
+  ₹5,900/saal) ya Twilio (lagbhag ₹7.8/SMS, mehnga). Custom message MSG91
+  template se nahi jata, saaf error aata hai.
+- **Forgot password OTP** WhatsApp par main hai; WhatsApp setup na ho aur
+  SMS setup ho toh SMS se jayega.
+- Neeche wala "WhatsApp-only" wala hissa usi din ke purane faisle ka record
+  hai — WhatsApp provider/import/reminder ki jaankari waisi hi sahi hai,
+  bas "sirf WhatsApp" wala hissa is correction se badal gaya hai.
 
 ## WhatsApp-only + import + reminder time (15 December 2026)
 
@@ -114,8 +132,8 @@
 - **Light theme, global search, print, skeleton** — sun/moon toggle (default dark
   pehle jaisa), top-bar patient search (Ctrl+K ya `/`), Print Today's List /
   Print Summary, dashboard numbers par shimmer loading.
-- **WhatsApp code-ready** — upar wale WhatsApp-only update me dekhein. SMS aur
-  voice call abhi UI me nahi hain (backend code andar rakha hai).
+- **WhatsApp code-ready** — upar wale update me dekhein. SMS aur voice call
+  bhi UI me hain (upar correction dekhein); WhatsApp main/default hai.
 
 ## Security and reliability update
 
@@ -127,9 +145,9 @@
 - **Private data stays private** — API responses are marked no-store and every response carries browser security headers.
 
 - **Safer passwords** — doctor and staff passwords are stored with PBKDF2 hashing. Older saved passwords are upgraded automatically after a successful login.
-- **Safer OTP** — forgot-password OTP is 6 digits, expires in 10 minutes, allows limited attempts, and is sent only on WhatsApp to the hospital mobile when a WhatsApp provider is connected. OTP is never shown on screen.
+- **Safer OTP** — forgot-password OTP is 6 digits, expires in 10 minutes, allows limited attempts, and is sent on WhatsApp (main) or SMS to the hospital mobile when a provider is connected. OTP is never shown on screen.
 - **Staff permission lock** — staff can search patients, view/update patient details and upload test results. Messages, calls, alerts, settings, staff management, activity and backup controls are doctor-only on the server too.
-- **Automatic scheduled messages** — medicine reminders, follow-up messages and report-ready messages are processed in the background at their scheduled India time. Without WhatsApp provider keys they are honestly marked Simulated.
+- **Automatic scheduled messages** — medicine reminders, follow-up messages and report-ready messages are processed in the background at their scheduled India time, on the chosen channel (WhatsApp default, SMS also available). Without provider keys they are honestly marked Simulated.
 - **Real report upload** — JPG, PNG, WebP and PDF report files up to 8 MB can be uploaded and opened later from Test Results.
 - **Daily backup** — database and uploaded report files are backed up automatically every day; the latest 14 daily backups are kept. Doctor can also create a backup from Settings.
 

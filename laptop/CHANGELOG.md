@@ -2,6 +2,25 @@
 
 Notable changes to Voice AI Care. Newest first.
 
+## Correction — SMS aur Call wapas, WhatsApp main (15 December 2026)
+
+- User correction "Hatana nhi hai": SMS and voice call are back on screen
+  (Settings SMS Provider + Real Phone Calls sections, Calls nav page,
+  patient Call Patient / Real Call buttons). WhatsApp stays the main /
+  default channel; Settings message-channel choice (WhatsApp/SMS) drives
+  scheduler, manual messages and doctor alerts again.
+- SMS sending restored through the chosen SMS provider: MSG91 Flow API
+  (Auth Key, 6-character DLT Sender ID, per-type Template ID; custom
+  messages fail with a clear error) or Twilio SMS. Test SMS button back;
+  retry goes on the channel the failed message used.
+- Forgot-password OTP: WhatsApp first, SMS fallback when WhatsApp is not
+  set up but SMS is. Wording updated to WhatsApp/SMS.
+- Provider Checklist now covers all three: WhatsApp recommended (cheapest),
+  MSG91 SMS ~Rs 0.16-0.25 (DLT ~Rs 5,900/year) vs Twilio India SMS ~Rs 7.8,
+  real call needs separate Twilio calling keys + paid number. Monthly cost
+  estimate again includes SMS + WhatsApp + call minutes when rates are filled.
+- Import, reminder timing, visit history and webhook unchanged.
+
 ## WhatsApp-only + patient import + reminder time (15 December 2026)
 
 - User decision: for now only WhatsApp messages — SMS and voice call are
