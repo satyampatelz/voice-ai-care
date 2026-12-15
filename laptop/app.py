@@ -7,7 +7,8 @@ v2: premium structured UI, browser voice-call test (SpeechSynthesis +
 SpeechRecognition), real SMS via Twilio when keys are added in Settings.
 Without provider keys, messages/calls are clearly marked Simulated/Test.
 """
-import json, os, re, sqlite3, secrets, webbrowser, threading, base64, hashlib, hmac, time, zipfile, mimetypes, gzip, csv, io
+import json, os, re, sqlite3, secrets, webbrowser, threading, base64, hashlib, hmac, time, zipfile, mimetypes, gzip, csv, io, subprocess, tempfile, shlex, shutil
+from html import escape as html_escape
 from xml.sax.saxutils import escape as xml_escape
 import urllib.request, urllib.parse, urllib.error
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -120,6 +121,11 @@ def init_db():
       id INTEGER PRIMARY KEY AUTOINCREMENT, hospital_pk INTEGER, patient_pk INTEGER,
       patient_id TEXT, visit_date TEXT, outcome TEXT, next_followup_at TEXT,
       note TEXT, created_by TEXT, created_at TEXT);
+    CREATE TABLE IF NOT EXISTS talk_links(
+      id INTEGER PRIMARY KEY AUTOINCREMENT, hospital_pk INTEGER, patient_pk INTEGER,
+      patient_id TEXT, token_hash TEXT UNIQUE, call_type TEXT,
+      expires_at TEXT, revoked INTEGER DEFAULT 0, used_count INTEGER DEFAULT 0,
+      last_used_at TEXT, created_by TEXT, created_at TEXT);
     """)
     # v2 column upgrades on old DBs (safe if already present)
     for stmt in ("ALTER TABLE alerts ADD COLUMN resolved INTEGER DEFAULT 0",
@@ -189,6 +195,8 @@ def init_db():
         "CREATE INDEX IF NOT EXISTS idx_visits_hosp_date ON visits(hospital_pk, visit_date)",
         "CREATE INDEX IF NOT EXISTS idx_visits_patient ON visits(patient_pk, id)",
         "CREATE INDEX IF NOT EXISTS idx_messages_provider_id ON messages(provider_msg_id)",
+        "CREATE INDEX IF NOT EXISTS idx_talk_links_token ON talk_links(token_hash)",
+        "CREATE INDEX IF NOT EXISTS idx_talk_links_patient ON talk_links(patient_pk, id)",
     ):
         try: c.execute(stmt)
         except Exception: pass
@@ -791,6 +799,214 @@ def message_channel(settings):
     v = str((settings or {}).get("message_channel") or "").strip().lower()
     return "sms" if v == "sms" else "whatsapp"
 
+# ---- Sab rakho, default WhatsApp (2026-12-15 user faisla) ----
+# Saare raste rahenge: WhatsApp (default), Free Link Call, SMS, Normal
+# Call. Clinic Settings me sirf ek simple default chunegi; patient
+# page par default pehle dikhega, baki option bhi wahi rahenge.
+TALK_CHANNELS = ("whatsapp", "link", "sms", "call")
+TALK_CALL_TYPES = ("Medicine Reminder", "Follow-up", "Report Ready",
+                   "Extra Test", "Condition Check")
+TALK_LINK_DAYS = 7
+
+def default_talk_channel(settings):
+    """Patient se baat ka default rasta. Galat/khaali value par
+    WhatsApp — yahi user ka chuna default hai."""
+    v = str((settings or {}).get("default_talk_channel") or "").strip().lower()
+    v = {"free link call": "link", "free_link": "link", "talk_link": "link",
+         "normal call": "call", "phone": "call"}.get(v, v)
+    return v if v in TALK_CHANNELS else "whatsapp"
+
+def talk_call_type(value):
+    """Talk link ka call type saaf karo. Default Follow-up."""
+    v = str(value or "").strip().lower().replace("_", " ").replace("-", " ")
+    v = re.sub(r"\s+", " ", v)
+    return {"medicine": "Medicine Reminder",
+            "medicine reminder": "Medicine Reminder",
+            "followup": "Follow-up", "follow up": "Follow-up",
+            "report": "Report Ready", "report ready": "Report Ready",
+            "test": "Extra Test", "extra test": "Extra Test",
+            "condition": "Condition Check",
+            "condition check": "Condition Check"}.get(v, "Follow-up")
+
+def talk_questions(language, call_type):
+    """Fixed sawal — AI isse bahar nahi jayegi (purana safety rule)."""
+    lang = language if language in CALL_SCRIPTS else "Hindi"
+    ctype = talk_call_type(call_type)
+    return list(CALL_SCRIPTS[lang].get(ctype)
+                or CALL_SCRIPTS[lang]["Condition Check"])
+
+def talk_token_hash(token):
+    return hashlib.sha256(str(token or "").encode()).hexdigest()
+
+def talk_link_expired(expires_at, now=None):
+    exp = parse_dt(expires_at) if isinstance(expires_at, str) else expires_at
+    if not exp:
+        return True
+    return exp <= (now or now_dt())
+
+def create_talk_link(conn, patient, call_type="Follow-up", created_by="Doctor",
+                     days=TALK_LINK_DAYS):
+    """Naya free talk link banao. Asli token sirf ek baar return hota
+    hai; DB me sirf hash rehta hai. Purana link revoke ho jata hai,
+    taaki ek patient ka ek hi chalta link rahe. Caller commit kare."""
+    days = max(1, min(30, _clean_int(days, TALK_LINK_DAYS) or TALK_LINK_DAYS))
+    conn.execute("UPDATE talk_links SET revoked=1 WHERE patient_pk=? AND COALESCE(revoked,0)=0",
+                 (patient["id"],))
+    token = secrets.token_urlsafe(32)
+    expires = (now_dt() + timedelta(days=days)).isoformat(timespec="seconds")
+    ctype = talk_call_type(call_type)
+    conn.execute("""INSERT INTO talk_links(hospital_pk,patient_pk,patient_id,
+                      token_hash,call_type,expires_at,revoked,used_count,
+                      created_by,created_at)
+                    VALUES(?,?,?,?,?,?,0,0,?,?)""",
+                 (patient["hospital_pk"], patient["id"], patient["patient_id"],
+                  talk_token_hash(token), ctype, expires, created_by, now_iso()))
+    return {"token": token, "call_type": ctype, "expires_at": expires}
+
+def find_talk_link(conn, token):
+    """Token se link + patient + hospital. Galat/expired/revoked/
+    archived par (None, wajah) — bahar wale ko wajah ka farak nahi
+    dikhaya jata, koi data leak nahi."""
+    token = str(token or "").strip()
+    if not token or len(token) > 200:
+        return None, "invalid"
+    row = conn.execute(
+        """SELECT t.*, p.name AS patient_name, p.language AS patient_language,
+                  p.mobile AS patient_mobile, p.disease AS patient_disease,
+                  COALESCE(p.archived,0) AS patient_archived,
+                  h.name AS hospital_name
+           FROM talk_links t
+           JOIN patients p ON p.id=t.patient_pk AND p.hospital_pk=t.hospital_pk
+           JOIN hospitals h ON h.id=t.hospital_pk
+           WHERE t.token_hash=?""", (talk_token_hash(token),)).fetchone()
+    if not row:
+        return None, "invalid"
+    if row["revoked"]:
+        return None, "revoked"
+    if talk_link_expired(row["expires_at"]):
+        return None, "expired"
+    if row["patient_archived"]:
+        return None, "archived"
+    return row, None
+
+# ---- Optional Whisper (STT) + Piper (TTS) server hooks ----
+# Model/binary app ke saath bundle NAHI hota. Server par install ho
+# aur Settings/env me command diya ho tabhi chalega; warna saaf 501
+# aur talk page browser ki awaaz/sunne par gir jayega (fallback).
+_VOICE_CMD_OK = {"whisper", "faster-whisper", "whisper-cli", "whisper.cpp",
+                 "piper", "piper-tts"}
+
+def _voice_cmd_parts(raw):
+    """Command string ko surakshit hisso me todo. Sirf jaane-pehchane
+    Whisper/Piper program chalenge, shell kabhi nahi."""
+    raw = str(raw or "").strip()
+    if not raw or len(raw) > 300:
+        return None
+    try:
+        parts = shlex.split(raw)
+    except Exception:
+        return None
+    if not parts:
+        return None
+    exe = os.path.basename(parts[0]).lower()
+    if exe.endswith(".exe"):
+        exe = exe[:-4]
+    if exe not in _VOICE_CMD_OK:
+        return None
+    if shutil.which(parts[0]) is None and not os.path.isfile(parts[0]):
+        return None
+    return parts
+
+def voice_tool_config(settings):
+    s = settings or {}
+    return {
+        "whisper_cmd": os.environ.get("VAC_WHISPER_CMD") or s.get("whisper_command") or "",
+        "whisper_model": os.environ.get("VAC_WHISPER_MODEL") or s.get("whisper_model") or "",
+        "piper_cmd": os.environ.get("VAC_PIPER_CMD") or s.get("piper_command") or "",
+        "piper_model": os.environ.get("VAC_PIPER_MODEL") or s.get("piper_model") or "",
+    }
+
+def whisper_available(settings):
+    return _voice_cmd_parts(voice_tool_config(settings)["whisper_cmd"]) is not None
+
+def piper_available(settings):
+    cfg = voice_tool_config(settings)
+    return (_voice_cmd_parts(cfg["piper_cmd"]) is not None
+            and bool(str(cfg["piper_model"]).strip())
+            and os.path.isfile(str(cfg["piper_model"]).strip()))
+
+def transcribe_audio(settings, raw, suffix=".webm"):
+    """Whisper se text. (text, error) — install na ho toh error saaf,
+    nakli text kabhi nahi."""
+    cfg = voice_tool_config(settings)
+    parts = _voice_cmd_parts(cfg["whisper_cmd"])
+    if not parts:
+        return None, "Whisper server par install/configure nahi hai."
+    if not raw or len(raw) > 5 * 1024 * 1024:
+        return None, "Audio khaali ya bahut bada hai (max 5 MB)."
+    suffix = suffix if re.fullmatch(r"\.[a-z0-9]{2,5}", suffix or "") else ".webm"
+    tmpdir = tempfile.mkdtemp(prefix="vac-whisper-")
+    try:
+        apath = os.path.join(tmpdir, "answer" + suffix)
+        with open(apath, "wb") as f:
+            f.write(raw)
+        cmd = [p.replace("{file}", apath).replace("{dir}", tmpdir) for p in parts]
+        if not any("{file}" in p for p in parts):
+            cmd.append(apath)
+        exe = os.path.basename(parts[0]).lower()
+        if exe.startswith("whisper") and "--output_format" not in cmd:
+            cmd += ["--language", "hi", "--output_format", "txt",
+                    "--output_dir", tmpdir, "--fp16", "False"]
+            if str(cfg["whisper_model"]).strip():
+                cmd += ["--model", str(cfg["whisper_model"]).strip()[:60]]
+        proc = subprocess.run(cmd, capture_output=True, timeout=120)
+        txt_path = os.path.join(tmpdir, "answer.txt")
+        if os.path.isfile(txt_path):
+            with open(txt_path, encoding="utf-8", errors="replace") as f:
+                text = f.read().strip()
+        else:
+            text = proc.stdout.decode("utf-8", "replace").strip()
+        if proc.returncode != 0 or not text:
+            return None, "Whisper jawab samajh nahi paya."
+        return text[:2000], None
+    except Exception:
+        return None, "Whisper chal nahi paya."
+    finally:
+        shutil.rmtree(tmpdir, ignore_errors=True)
+
+def synthesize_speech(settings, text):
+    """Piper se WAV awaaz. (bytes, error) — install na ho toh saaf
+    error, nakli awaaz kabhi nahi."""
+    cfg = voice_tool_config(settings)
+    parts = _voice_cmd_parts(cfg["piper_cmd"])
+    model = str(cfg["piper_model"] or "").strip()
+    if not parts or not model or not os.path.isfile(model):
+        return None, "Piper server par install/configure nahi hai."
+    text = str(text or "").strip()[:500]
+    if not text:
+        return None, "Bolne ke liye text khaali hai."
+    tmpdir = tempfile.mkdtemp(prefix="vac-piper-")
+    try:
+        opath = os.path.join(tmpdir, "speech.wav")
+        cmd = [p.replace("{model}", model).replace("{out}", opath) for p in parts]
+        if "--model" not in cmd and not any("{model}" in p for p in parts):
+            cmd += ["--model", model]
+        if "--output_file" not in cmd and not any("{out}" in p for p in parts):
+            cmd += ["--output_file", opath]
+        proc = subprocess.run(cmd, input=text.encode("utf-8"),
+                              capture_output=True, timeout=60)
+        if proc.returncode != 0 or not os.path.isfile(opath):
+            return None, "Piper awaaz bana nahi paya."
+        with open(opath, "rb") as f:
+            data = f.read()
+        if not data or len(data) > 5 * 1024 * 1024:
+            return None, "Piper awaaz bana nahi paya."
+        return data, None
+    except Exception:
+        return None, "Piper chal nahi paya."
+    finally:
+        shutil.rmtree(tmpdir, ignore_errors=True)
+
 def send_message(settings, to_number, body, msg_type="Custom",
                  var1="", var2="", var3="", status_callback=None,
                  force_channel=None):
@@ -1320,7 +1536,32 @@ def process_due_messages():
             settings = get_settings(conn, row["hospital_pk"])
             _h = conn.execute("SELECT name FROM hospitals WHERE id=?",
                               (row["hospital_pk"],)).fetchone()
-            r = send_message(settings, row["patient_mobile"], row["body"],
+            send_body = row["body"]
+            # Default rasta Free Link Call ho toh follow-up reminder ke
+            # saath taaza talk link jodo — sirf free-form channel par.
+            # Template route (MSG91) me variable hi jayenge, link nahi
+            # ja sakta (docs me saaf likha hai). Link DB me save nahi
+            # hota, sirf bheje hue message me jata hai.
+            if (row["type"] == "Follow-up"
+                    and default_talk_channel(settings) == "link"):
+                _chan = message_channel(settings)
+                # Template route tabhi asal hai jab MSG91 key bhari ho;
+                # bina key ke message Simulated hai, link dikh sakta hai.
+                _msg91_real = bool((settings.get("msg91_auth_key") or "").strip())
+                _template_route = _msg91_real and (
+                    (_chan == "whatsapp" and whatsapp_provider_name(settings) == "msg91")
+                    or (_chan == "sms" and sms_provider_name(settings) == "msg91"))
+                _base = str(settings.get("call_public_url") or "").strip().rstrip("/")
+                if not _template_route and _base.startswith(("http://", "https://")):
+                    _p = conn.execute("SELECT * FROM patients WHERE id=?",
+                                      (row["patient_pk"],)).fetchone()
+                    if _p:
+                        _link = create_talk_link(conn, _p, "Follow-up",
+                                                 created_by="System")
+                        conn.commit()
+                        send_body = (send_body + "\nBaat karne ke liye ye link "
+                                     "kholein: " + _base + "/talk/" + _link["token"])
+            r = send_message(settings, row["patient_mobile"], send_body,
                              msg_type=row["type"],
                              var1=first_name(row["patient_name"]),
                              var2=_h["name"] if _h else "Your Hospital",
@@ -1446,6 +1687,147 @@ def _cached_file(fpath):
         data = f.read()
     _FILE_CACHE[fpath] = (mtime, data)
     return data
+
+# Free Link Call page — patient link kholta hai, browser me AI baat
+# karti hai. Ye WhatsApp ke andar wali call NAHI hai; ye browser mic
+# wali voice call hai, isliye call ka paisa nahi lagta. Sirf hospital
+# ka naam + patient ka pehla naam dikhta hai, aur kuch nahi.
+TALK_EXPIRED_HTML = """<!DOCTYPE html><html lang="hi"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Link band hai</title><style>
+body{margin:0;font-family:system-ui,sans-serif;background:#0b1020;color:#eef2ff;
+display:flex;min-height:100vh;align-items:center;justify-content:center;padding:20px}
+.card{max-width:420px;background:#141b33;border:1px solid #2a3560;border-radius:20px;
+padding:28px;text-align:center}h1{font-size:24px}p{color:#b9c4e8;line-height:1.6}
+</style></head><body><div class="card"><h1>Ye link ab kaam nahi kar raha</h1>
+<p>Link purana ho gaya hai ya band kar diya gaya hai.
+Kripya hospital se naya link mangein, ya hospital ko call karein.</p>
+</div></body></html>"""
+
+TALK_HTML = """<!DOCTYPE html><html lang="hi"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Hospital se baat karein</title><style>
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,sans-serif;
+background:radial-gradient(900px 500px at 20% -10%,#2b2160,transparent),#0b1020;
+color:#eef2ff;min-height:100vh;padding:20px}
+.wrap{max-width:560px;margin:0 auto}.card{background:rgba(20,27,51,.92);
+border:1px solid #2a3560;border-radius:24px;padding:26px;margin-top:18px}
+.eyebrow{letter-spacing:.18em;font-size:12px;color:#8fd8ff;text-transform:uppercase}
+h1{font-size:30px;margin:8px 0}h2{font-size:24px;line-height:1.45}
+.muted{color:#b9c4e8;line-height:1.6}button{border:0;border-radius:999px;
+padding:16px 24px;font-size:18px;font-weight:700;cursor:pointer;margin:6px 6px 6px 0}
+.start{background:#22c55e;color:#06240f;width:100%;font-size:22px;padding:20px}
+.mic{background:#7c5cff;color:#fff}.send{background:#0ea5e9;color:#fff}
+input{width:100%;padding:16px;border-radius:14px;border:1px solid #2a3560;
+background:#0d1430;color:#fff;font-size:18px;margin:10px 0}
+.log div{padding:10px 14px;border-radius:14px;margin:8px 0;line-height:1.5}
+.ai{background:#1c2750}.me{background:#123b2a;text-align:right}
+.hidden{display:none}.err{color:#fda4af;min-height:22px}
+</style></head><body><div class="wrap">
+<div class="card"><span class="eyebrow">Free Link Call</span>
+<h1 id="hosp">Hospital</h1>
+<p class="muted" id="hello">Namaste ji.</p>
+<p class="muted">Neeche wala bada button dabayein. AI awaaz me kuch sawal
+puchegi — aap bol kar ya likh kar jawab dein. Jawab hospital tak
+pahunch jayega. Ye browser wali call hai, WhatsApp call nahi.</p>
+<button class="start" id="startBtn" onclick="startTalk()">Baat Shuru Karein</button>
+</div>
+<div class="card hidden" id="talkCard">
+<h2 id="question">—</h2>
+<div class="log" id="log"></div>
+<input id="answer" placeholder="Jawab yahan likhein, ya mic dabakar bolein">
+<div><button class="mic" id="micBtn" onclick="listenAnswer()">Mic se Bolein</button>
+<button class="send" onclick="sendAnswer()">Jawab Bhejein</button></div>
+<p class="err" id="err"></p>
+<p class="muted" id="voiceNote"></p>
+</div>
+<div class="card hidden" id="doneCard"><h2 id="doneText">Dhanyavaad.</h2>
+<p class="muted">Kuch dikkat ho toh hospital ko call karein.</p></div>
+</div>
+<script>
+const D=__TALK_DATA__;
+let step=0,answers=[],startedAt=0,recorder=null,chunks=[];
+document.getElementById('hosp').textContent=D.hospital;
+document.getElementById('hello').textContent='Namaste '+D.first+' ji.';
+document.getElementById('voiceNote').textContent=
+ (D.piper?'Server awaaz (Piper) chalegi. ':'Browser ki awaaz chalegi. ')+
+ (D.whisper?'Bolne par server (Whisper) sunega.':'Bolne par browser sunega, na sune toh likh kar bhejein.');
+function esc(s){return String(s||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+function addLog(who,text){let d=document.createElement('div');d.className=who==='AI'?'ai':'me';
+ d.textContent=(who==='AI'?'AI: ':'Aap: ')+text;document.getElementById('log').appendChild(d)}
+async function speak(text){
+ if(D.piper){try{let r=await fetch('/api/talk/speak',{method:'POST',
+   headers:{'Content-Type':'application/json'},
+   body:JSON.stringify({token:D.token,text:text})});
+  if(r.ok){let b=await r.blob();let a=new Audio(URL.createObjectURL(b));
+   await a.play();return}}catch(e){}}
+ if(window.speechSynthesis){speechSynthesis.cancel();
+  let u=new SpeechSynthesisUtterance(text);u.lang='hi-IN';u.rate=.92;
+  let vs=speechSynthesis.getVoices();
+  let v=vs.find(x=>/hi[-_]/i.test(x.lang)&&/female|zira|heera|kalpana/i.test(x.name))
+       ||vs.find(x=>/hi[-_]/i.test(x.lang));
+  if(v)u.voice=v;speechSynthesis.speak(u)}}
+function ask(){
+ if(step>=D.questions.length){finish();return}
+ let q=D.questions[step];
+ document.getElementById('question').textContent=q;
+ addLog('AI',q);speak(q);
+ document.getElementById('answer').value='';
+ document.getElementById('answer').focus();}
+function startTalk(){startedAt=Date.now();
+ document.getElementById('startBtn').classList.add('hidden');
+ document.getElementById('talkCard').classList.remove('hidden');
+ speak('Namaste '+D.first+' ji, hum '+D.hospital+' se bol rahe hain.');
+ setTimeout(ask,1200);}
+function sendAnswer(){let v=document.getElementById('answer').value.trim();
+ if(!v){document.getElementById('err').textContent='Jawab bolein ya likhein.';return}
+ document.getElementById('err').textContent='';
+ answers.push(v);addLog('Patient',v);step++;ask();}
+async function listenAnswer(){
+ let SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+ if(SR&&!D.whisper){let r=new SR();r.lang='hi-IN';r.interimResults=false;
+  r.onresult=e=>{document.getElementById('answer').value=e.results[0][0].transcript};
+  r.onerror=()=>{document.getElementById('err').textContent='Sunai nahi diya. Likh kar bhejein.'};
+  try{r.start()}catch(e){}return}
+ // Recognition na ho toh mic record karke server (Whisper) ko bhejo.
+ if(!navigator.mediaDevices||!window.MediaRecorder){
+  document.getElementById('err').textContent='Is phone par mic nahi chal raha. Likh kar bhejein.';return}
+ if(recorder&&recorder.state==='recording'){recorder.stop();return}
+ try{let stream=await navigator.mediaDevices.getUserMedia({audio:true});
+  chunks=[];recorder=new MediaRecorder(stream);
+  recorder.ondataavailable=e=>chunks.push(e.data);
+  recorder.onstop=async()=>{stream.getTracks().forEach(t=>t.stop());
+   document.getElementById('micBtn').textContent='Mic se Bolein';
+   let blob=new Blob(chunks,{type:recorder.mimeType||'audio/webm'});
+   let data=await new Promise(res=>{let fr=new FileReader();
+    fr.onload=()=>res(fr.result);fr.readAsDataURL(blob)});
+   try{let r=await fetch('/api/talk/transcribe',{method:'POST',
+     headers:{'Content-Type':'application/json'},
+     body:JSON.stringify({token:D.token,audio_data:data,suffix:'.webm'})});
+    let d=await r.json();
+    if(r.ok&&d.text)document.getElementById('answer').value=d.text;
+    else document.getElementById('err').textContent=
+      (d.error||'Server sun nahi paya.')+' Likh kar bhejein.';
+   }catch(e){document.getElementById('err').textContent='Server sun nahi paya. Likh kar bhejein.'}};
+  recorder.start();
+  document.getElementById('micBtn').textContent='Bolna Band Karein (phir dabayein)';
+ }catch(e){document.getElementById('err').textContent='Mic ki permission dein, ya likh kar bhejein.'}}
+async function finish(){
+ document.getElementById('talkCard').classList.add('hidden');
+ let done=document.getElementById('doneCard');done.classList.remove('hidden');
+ try{let r=await fetch('/api/talk/submit',{method:'POST',
+   headers:{'Content-Type':'application/json'},
+   body:JSON.stringify({token:D.token,answers:answers,
+     duration_sec:Math.round((Date.now()-startedAt)/1000)})});
+  let d=await r.json();
+  document.getElementById('doneText').textContent=
+    d.message||d.error||'Dhanyavaad.';
+  speak(document.getElementById('doneText').textContent);
+ }catch(e){document.getElementById('doneText').textContent=
+   'Jawab bhejne me dikkat aayi. Hospital ko call karein.'}}
+document.getElementById('answer').addEventListener('keydown',e=>{
+ if(e.key==='Enter')sendAnswer()});
+</script></body></html>"""
 
 class Handler(BaseHTTPRequestHandler):
     # HTTP/1.1 keep-alive: every response path below sends an exact
@@ -1643,6 +2025,136 @@ class Handler(BaseHTTPRequestHandler):
               f'<Say language="hi-IN" voice="Polly.Aditi">{xml_escape(question)}</Say>'
               f'</Gather>'
               f'<Redirect method="POST">{action}</Redirect>')
+    def _talk_rate_ok(self, conn, token):
+        key = f"talk:{self.client_ip()}:{talk_token_hash(token)[:12]}"
+        if rate_limited(conn, key, 60, 10):
+            return False
+        record_attempt(conn, key)
+        conn.commit()
+        return True
+    def _talk_page(self, token):
+        conn = db()
+        try:
+            if not self._talk_rate_ok(conn, token):
+                return self.send_bytes(TALK_EXPIRED_HTML.encode(),
+                    "text/html; charset=utf-8", code=429, cache_control="no-store")
+            row, _err = find_talk_link(conn, token)
+            if not row:
+                return self.send_bytes(TALK_EXPIRED_HTML.encode(),
+                    "text/html; charset=utf-8", code=404, cache_control="no-store")
+            settings = get_settings(conn, row["hospital_pk"])
+            data = {
+                "token": token,
+                "hospital": row["hospital_name"] or "Hospital",
+                "first": first_name(row["patient_name"]),
+                "call_type": row["call_type"],
+                "questions": talk_questions(row["patient_language"],
+                                            row["call_type"]),
+                "whisper": whisper_available(settings),
+                "piper": piper_available(settings),
+            }
+            payload = json.dumps(data, ensure_ascii=False).replace("</", "<\\/")
+            page = TALK_HTML.replace("__TALK_DATA__", payload)
+            return self.send_bytes(page.encode(),
+                "text/html; charset=utf-8", cache_control="no-store")
+        finally:
+            conn.close()
+    def _talk_public_post(self, path, body):
+        """Bina login wale talk endpoints — pehchan sirf token se."""
+        token = str(body.get("token") or "").strip()
+        conn = db()
+        try:
+            if not self._talk_rate_ok(conn, token):
+                return self.send_json({"error": "Bahut zyada koshish. Thodi der baad phir kholein."}, 429)
+            row, _err = find_talk_link(conn, token)
+            if not row:
+                return self.send_json({"error": "Ye link ab kaam nahi kar raha. Hospital se naya link mangein."}, 404)
+            hid = row["hospital_pk"]; ppk = row["patient_pk"]
+            settings = get_settings(conn, hid)
+            if path == "/api/talk/speak":
+                data, err = synthesize_speech(settings, body.get("text") or "")
+                if err:
+                    return self.send_json({"error": err}, 501)
+                return self.send_bytes(data, "audio/wav", cache_control="no-store")
+            if path == "/api/talk/transcribe":
+                encoded = str(body.get("audio_data") or "")
+                if "," in encoded and encoded.startswith("data:"):
+                    encoded = encoded.split(",", 1)[1]
+                if not encoded or len(encoded) > 7 * 1024 * 1024:
+                    return self.send_json({"error": "Audio khaali ya bahut bada hai (max 5 MB)."}, 400)
+                try:
+                    raw = base64.b64decode(encoded, validate=True)
+                except Exception:
+                    return self.send_json({"error": "Audio padha nahi gaya."}, 400)
+                suffix = str(body.get("suffix") or ".webm").strip().lower()
+                text, err = transcribe_audio(settings, raw, suffix)
+                if err:
+                    code = 501 if "install" in err else 400
+                    return self.send_json({"error": err}, code)
+                return self.send_json({"ok": True, "text": text})
+            # /api/talk/submit
+            answers_raw = body.get("answers") or []
+            if not isinstance(answers_raw, list) or len(answers_raw) > 10:
+                return self.send_json({"error": "Jawab sahi nahi aaya."}, 400)
+            answers = [str(a or "").strip()[:1000] for a in answers_raw]
+            answers = [a for a in answers if a]
+            if not answers:
+                return self.send_json({"error": "Kam se kam ek jawab dein."}, 400)
+            questions = talk_questions(row["patient_language"], row["call_type"])
+            transcript = []
+            for i, ans in enumerate(answers):
+                if i < len(questions):
+                    transcript.append({"who": "AI", "text": questions[i]})
+                transcript.append({"who": "Patient", "text": ans})
+            patient_text = " ".join(answers)
+            serious = is_serious(patient_text)
+            ctype = row["call_type"]
+            summary = (f"{ctype} free link call with {row['patient_name']} "
+                       f"({row['patient_id']}): " + "; ".join(answers[:3])
+                       + (" — SERIOUS, doctor ko batayein." if serious
+                          else " — sab theek lag raha hai."))
+            duration = max(0, min(7200, _clean_int(body.get("duration_sec"), 0) or 0))
+            conn.execute("""INSERT INTO calls(hospital_pk,patient_pk,patient_id,type,
+                              transcript,summary,outcome,duration_sec,channel,
+                              created_by,created_at,status)
+                            VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
+                         (hid, ppk, row["patient_id"], ctype,
+                          json.dumps(transcript, ensure_ascii=False), summary,
+                          "Alert" if serious else "Completed", duration,
+                          "Free Link Call", "Patient (Talk Link)", now_iso(),
+                          "Completed"))
+            cid = conn.execute("SELECT last_insert_rowid() r").fetchone()["r"]
+            conn.execute("INSERT INTO summaries(hospital_pk,patient_pk,patient_id,text,created_at) VALUES(?,?,?,?,?)",
+                         (hid, ppk, row["patient_id"], summary, now_iso()))
+            conn.execute("UPDATE talk_links SET used_count=COALESCE(used_count,0)+1, last_used_at=? WHERE id=?",
+                         (now_iso(), row["id"]))
+            notified = None
+            if serious:
+                cur = conn.execute(
+                    "INSERT INTO alerts(hospital_pk,patient_pk,patient_id,text,created_at,source) VALUES(?,?,?,?,?,'Free Link Call')",
+                    (hid, ppk, row["patient_id"],
+                     f"CALL ALERT: {row['patient_name']} — \"{patient_text[:160]}\"",
+                     now_iso()))
+                alert_id = cur.lastrowid
+                conn.commit()
+                patient = conn.execute("SELECT * FROM patients WHERE id=?",
+                                       (ppk,)).fetchone()
+                if patient:
+                    notified = notify_doctor_alert(conn, hid, patient, alert_id,
+                                                   patient_text[:160])
+            log_activity(conn, hid, "System",
+                         f"Free link call ({ctype}) with {row['patient_id']}"
+                         + (" (ALERT)" if serious else ""),
+                         patient_pk=ppk, patient_id=row["patient_id"])
+            conn.commit()
+            invalidate_dashboard(hid)
+            return self.send_json({"ok": True, "call_id": cid, "alert": serious,
+                                   "notified_status": notified,
+                                   "message": ("Dhanyavaad. Doctor ko bata diya hai."
+                                               if serious else
+                                               "Dhanyavaad, aapka jawab mil gaya hai.")})
+        finally:
+            conn.close()
     def _twiml(self):
         # Token ke saath: asal call, pehla sawaal Gather ke saath taaki
         # patient ka jawab suna ja sake. Bina token: purani fixed
@@ -1933,6 +2445,8 @@ class Handler(BaseHTTPRequestHandler):
             conn.close()
     def _get(self):
         parsed = urlparse(self.path); path = parsed.path
+        if path.startswith("/talk/"):
+            return self._talk_page(urllib.parse.unquote(path[len("/talk/"):]))
         if path == "/twiml/call":
             return self._twiml()
         if path in ("/","/index.html"):
@@ -2170,6 +2684,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not p: return self.send_json({"error":"Patient not found"},404)
                 is_doctor = sess["role"] == "Doctor"
                 return self.send_json({"patient":patient_dict(p),
+                    "default_talk_channel": default_talk_channel(get_settings(conn, hid)) if is_doctor else "whatsapp",
                     "messages":[dict(r) for r in conn.execute("SELECT * FROM messages WHERE patient_pk=? ORDER BY id DESC LIMIT 50",(ppk,))] if is_doctor else [],
                     "calls":[dict(r) for r in conn.execute("SELECT * FROM calls WHERE patient_pk=? ORDER BY id DESC LIMIT 50",(ppk,))] if is_doctor else [],
                     "summaries":[dict(r) for r in conn.execute("SELECT * FROM summaries WHERE patient_pk=? ORDER BY id DESC LIMIT 50",(ppk,))] if is_doctor else [],
@@ -2197,6 +2712,9 @@ class Handler(BaseHTTPRequestHandler):
                                        "has_call_keys": bool(s.get("call_sid") and s.get("call_token") and s.get("call_from")),
                                        "whatsapp_provider": whatsapp_provider_name(s),
                                        "message_channel": message_channel(s),
+                                       "default_talk_channel": default_talk_channel(s),
+                                       "whisper_available": whisper_available(s),
+                                       "piper_available": piper_available(s),
                                        "sms_provider": sms_provider_name(s),
                                        "has_msg91_keys": bool(s.get("msg91_auth_key") and s.get("msg91_whatsapp_number")),
                                        "has_msg91_sms_keys": bool(s.get("msg91_auth_key") and s.get("msg91_sender_id")),
@@ -2238,6 +2756,8 @@ class Handler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path; body = self.read_json()
         if self._json_error:
             return self.send_json({"error": self._json_error[1]}, self._json_error[0])
+        if path in ("/api/talk/submit", "/api/talk/transcribe", "/api/talk/speak"):
+            return self._talk_public_post(path, body)
         conn = db()
         try:
             if path == "/api/login/doctor":
@@ -2482,6 +3002,7 @@ class Handler(BaseHTTPRequestHandler):
                     if not self.require_doctor(sess): return
                     conn.execute("UPDATE patients SET archived=1, archived_at=? WHERE id=?", (now_iso(), ppk))
                     conn.execute("UPDATE messages SET status='Stopped' WHERE patient_pk=? AND status='Scheduled'", (ppk,))
+                    conn.execute("UPDATE talk_links SET revoked=1 WHERE patient_pk=?", (ppk,))
                     log_activity(conn,hid,who,f"Archived patient {p['name']} ({p['patient_id']})",sess=sess,patient_pk=ppk,patient_id=p["patient_id"])
                     invalidate_dashboard(hid)
                 elif m.group(2)=="unarchive":
@@ -2585,6 +3106,78 @@ class Handler(BaseHTTPRequestHandler):
                            now_iso(),now_iso()))
                     log_activity(conn,hid,who,f"Uploaded test result {test_name} for {p['patient_id']} — {description}",sess=sess,patient_pk=ppk,patient_id=p["patient_id"])
                 conn.commit(); return self.send_json({"ok":True})
+            m = re.match(r"/api/patients/(\d+)/talk-link(?:/(send|revoke))?$", path)
+            if m:
+                if not self.require_doctor(sess): return
+                ppk = int(m.group(1)); action = m.group(2) or ""
+                p = conn.execute("SELECT * FROM patients WHERE id=? AND hospital_pk=?",
+                                 (ppk, hid)).fetchone()
+                if not p: return self.send_json({"error": "Patient not found"}, 404)
+                if action == "revoke":
+                    conn.execute("UPDATE talk_links SET revoked=1 WHERE patient_pk=? AND hospital_pk=?",
+                                 (ppk, hid))
+                    log_activity(conn, hid, who,
+                                 f"Talk link band kiya {p['patient_id']} ke liye",
+                                 sess=sess, patient_pk=ppk,
+                                 patient_id=p["patient_id"])
+                    conn.commit()
+                    return self.send_json({"ok": True, "message": "Talk link band ho gaya."})
+                if p["archived"]:
+                    return self.send_json({"error": "Patient archived hai. Pehle unarchive karein."}, 400)
+                settings = get_settings(conn, hid)
+                link = create_talk_link(conn, p, body.get("type") or "Follow-up",
+                                        created_by=who)
+                url = self.public_base_url(settings) + "/talk/" + link["token"]
+                if action != "send":
+                    log_activity(conn, hid, who,
+                                 f"Free talk link banaya {p['patient_id']} ke liye ({link['call_type']})",
+                                 sess=sess, patient_pk=ppk,
+                                 patient_id=p["patient_id"])
+                    conn.commit()
+                    return self.send_json({"ok": True, "url": url,
+                                           "call_type": link["call_type"],
+                                           "expires_at": link["expires_at"]})
+                # WhatsApp par link bhejo — default rasta WhatsApp hi hai.
+                if not mobile_digits(p["mobile"]):
+                    conn.commit()
+                    return self.send_json({"error": "Patient ka mobile number nahi hai. Link copy karke bhejein.",
+                                           "url": url}, 400)
+                _h = conn.execute("SELECT name FROM hospitals WHERE id=?",
+                                  (hid,)).fetchone()
+                _hname = _h["name"] if _h else "Your Hospital"
+                text = (f"Namaste {first_name(p['name'])} ji, {_hname} se baat "
+                        f"karne ke liye ye link kholein: {url} "
+                        f"Link khol kar bada button dabayein, AI sawal puchegi.")
+                if (whatsapp_provider_name(settings) == "msg91"
+                        and (settings.get("msg91_auth_key") or "").strip()):
+                    conn.commit()
+                    return self.send_json({
+                        "error": "MSG91 WhatsApp template se link wala custom "
+                                 "message nahi jata. Link copy karke bhejein, "
+                                 "ya Settings me Twilio WhatsApp chunein.",
+                        "url": url}, 400)
+                r = send_message(settings, p["mobile"], text, msg_type="Custom",
+                                 force_channel="whatsapp",
+                                 status_callback=status_callback_url(
+                                     settings, self.public_base_url(settings)))
+                status = message_status(r["ok"], r["detail"], r["label"])
+                conn.execute("""INSERT INTO messages(hospital_pk,patient_pk,patient_id,type,body,status,automatic,scheduled_at,created_by,created_at,sent_at,attempts,last_error,provider_msg_id,delivery_status)
+                  VALUES(?,?,?,?,?,?,0,?,?,?,?,?,?,?,?)""",
+                  (hid, ppk, p["patient_id"], "Custom",
+                   "Free talk link WhatsApp par bheja gaya (link suraksha ke "
+                   "liye yahan save nahi hai).",
+                   status, now_iso(), who, now_iso(), now_iso(), 1,
+                   r["detail"], r["provider_msg_id"] or None,
+                   "sent" if r["ok"] else None))
+                log_activity(conn, hid, who,
+                             f"Free talk link WhatsApp par bheja {p['patient_id']} ko [{status}]",
+                             sess=sess, patient_pk=ppk,
+                             patient_id=p["patient_id"])
+                conn.commit(); invalidate_dashboard(hid)
+                return self.send_json({"ok": True, "url": url, "status": status,
+                                       "detail": r["detail"],
+                                       "call_type": link["call_type"],
+                                       "expires_at": link["expires_at"]})
             if path == "/api/messages/send":
                 if not self.require_doctor(sess): return
                 ppk=_clean_int(body.get("patient_pk"), 0) or 0
@@ -2743,7 +3336,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"ok":True})
             if path == "/api/settings":
                 if not self.require_doctor(sess): return
-                allowed = ["sms_provider","sms_sid","sms_token","sms_from","call_provider","call_sid","call_token","call_from","message_channel","whatsapp_from","call_public_url",
+                allowed = ["sms_provider","sms_sid","sms_token","sms_from","call_provider","call_sid","call_token","call_from","message_channel","default_talk_channel","whatsapp_from","call_public_url",
+                           "whisper_command","whisper_model","piper_command","piper_model",
                            "msg91_auth_key","msg91_sender_id","msg91_template_medicine","msg91_template_followup",
                            "msg91_template_report","msg91_template_extra_test","msg91_template_condition",
                            "msg91_template_otp","msg91_template_alert",
@@ -2760,6 +3354,19 @@ class Handler(BaseHTTPRequestHandler):
                            "twilio_content_otp"]
                 if str(body.get("message_channel") or "").strip().lower() not in ("", "sms", "whatsapp"):
                     return self.send_json({"error":"Message channel SMS ya WhatsApp hona chahiye."},400)
+                if str(body.get("default_talk_channel") or "").strip().lower() not in ("",) + TALK_CHANNELS:
+                    return self.send_json({"error":"Default rasta WhatsApp, Free Link Call, SMS ya Normal Call hona chahiye."},400)
+                for _vk in ("whisper_command", "piper_command"):
+                    _vv = str(body.get(_vk) or "").strip()
+                    if _vv:
+                        try:
+                            _exe = os.path.basename(shlex.split(_vv)[0]).lower()
+                        except Exception:
+                            _exe = ""
+                        if _exe.endswith(".exe"):
+                            _exe = _exe[:-4]
+                        if _exe not in _VOICE_CMD_OK:
+                            return self.send_json({"error":"Voice command sirf Whisper/Piper program ka hona chahiye."},400)
                 if str(body.get("whatsapp_provider") or "").strip().lower() not in ("", "twilio", "msg91"):
                     return self.send_json({"error":"WhatsApp Provider MSG91 ya Twilio hona chahiye."},400)
                 if str(body.get("msg91_template_language") or "").strip().lower() not in ("", "hi", "en"):
