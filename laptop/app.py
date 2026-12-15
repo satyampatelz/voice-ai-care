@@ -1097,6 +1097,112 @@ def next_medicine_datetime(times, medicine_end, after=None):
                 return cand
     return None
 
+IMPORT_TEMPLATE_CSV = (
+    "Name,Age,Gender,Mobile,Disease,Language,Medicine Times,Medicine End,Follow-up Days,Consent\n"
+    "Ramesh Kumar,45,M,9876543210,Sugar,Hindi,09:00;21:00,2026-12-31,7,Yes\n"
+    "Sunita Devi,32,F,+91 9812345678,Bukhar,Bhojpuri,08:00,,5,Yes\n")
+
+def _import_header_key(h):
+    h = str(h or "").replace("\ufeff", "").strip().lower()
+    h = re.sub(r"[_\-]+", " ", h)
+    return re.sub(r"\s+", " ", h).strip()
+
+_IMPORT_ALIASES = {
+    "name": "name", "patient name": "name",
+    "age": "age", "gender": "gender", "sex": "gender",
+    "mobile": "mobile", "phone": "mobile", "mobile number": "mobile",
+    "phone number": "mobile", "disease": "disease", "bimari": "disease",
+    "language": "language", "medicine times": "medicine_times",
+    "medicine time": "medicine_times", "medicine end": "medicine_end",
+    "medicine end date": "medicine_end",
+    "follow up days": "followup_days", "followup days": "followup_days",
+    "consent": "consent",
+}
+
+def _clean_import_mobile(v):
+    v = re.sub(r"[\s\-()]", "", str(v or "").strip())
+    digits = re.sub(r"\D", "", v)
+    if len(digits) == 12 and digits.startswith("91"):
+        return "+91" + digits[2:]
+    if len(digits) == 11 and digits.startswith("0"):
+        return digits[1:]
+    return v
+
+def parse_import_rows(csv_text, consent_confirmed=False):
+    """Import CSV parse + validate (pure function, kuch save nahi).
+    Returns dict: total, candidates [{row, clean}], errors [{row,error}].
+    Har row validate_patient se guzarti hai; Name/Age/Gender zaroori."""
+    text = str(csv_text or "").lstrip("\ufeff")
+    result = {"total": 0, "candidates": [], "errors": []}
+    if not text.strip():
+        result["errors"].append({"row": 1, "error": "File khaali hai — template CSV bhar kar chunein."})
+        return result
+    try:
+        reader = csv.DictReader(io.StringIO(text))
+        field_map = {}
+        for raw_h in (reader.fieldnames or []):
+            key = _IMPORT_ALIASES.get(_import_header_key(raw_h))
+            if key and key not in field_map:
+                field_map[key] = raw_h
+        if not all(k in field_map for k in ("name", "age", "gender")):
+            result["errors"].append({"row": 1, "error":
+                "Header me Name, Age, Gender column zaroor hon. Template CSV download karke usi me bharein."})
+            return result
+        rows = list(reader)
+    except Exception:
+        result["errors"].append({"row": 1, "error": "CSV file padh nahi payi — sahi CSV file chunein."})
+        return result
+    for i, raw in enumerate(rows):
+        row_no = i + 2
+        vals = {}
+        for key, raw_h in field_map.items():
+            vals[key] = str(raw.get(raw_h) or "").strip()
+        if not any(vals.values()):
+            continue
+        result["total"] += 1
+        if not vals.get("name"):
+            result["errors"].append({"row": row_no, "error": "Name khaali hai."}); continue
+        if not vals.get("age"):
+            result["errors"].append({"row": row_no, "error": "Age khaali hai."}); continue
+        if not vals.get("gender"):
+            result["errors"].append({"row": row_no, "error": "Gender khaali hai (M/F)."}); continue
+        consent_raw = vals.get("consent", "").strip().lower()
+        consent = consent_raw in ("yes", "y", "true", "1", "haan", "ha", "हाँ")
+        if not consent and not consent_confirmed:
+            result["errors"].append({"row": row_no, "error":
+                "Consent nahi hai — row me Consent Yes likhein ya panel me tick karein."})
+            continue
+        times = [t.strip() for t in re.split(r"[;,|]", vals.get("medicine_times", "")) if t.strip()]
+        lang = vals.get("language", "").strip().title()
+        if lang not in ("Hindi", "Bhojpuri", "Magahi"):
+            lang = "Hindi"
+        body = {"name": vals["name"], "age": vals["age"], "gender": vals["gender"],
+                "mobile": _clean_import_mobile(vals.get("mobile", "")),
+                "disease": vals.get("disease", ""), "language": lang,
+                "medicine_times": times,
+                "medicine_end": vals.get("medicine_end", ""),
+                "followup_days": vals.get("followup_days") or 7}
+        clean, err = validate_patient(body)
+        if err:
+            result["errors"].append({"row": row_no, "error": err}); continue
+        result["candidates"].append({"row": row_no, "clean": clean})
+    return result
+
+def import_duplicate_reason(clean, existing):
+    """existing: patient dicts (usi hospital, archived chhod kar) +
+    is file ke pehle wale candidate. Same mobile + naam, ya
+    mobile+age+gender = duplicate."""
+    digits = mobile_digits(clean.get("mobile"))
+    if not digits:
+        return None
+    for e in existing:
+        if mobile_digits(e.get("mobile")) != digits:
+            continue
+        if (e.get("name") or "").strip().lower() == clean["name"].strip().lower() \
+                or (e.get("age") == clean["age"] and e.get("gender") == clean["gender"]):
+            return e
+    return None
+
 def followup_reminder_times(fu_dt, now=None):
     """Follow-up reminder ke sahi time: ek din pehle shaam 7 baje aur
     follow-up wale din subah 8 baje. Jo time beet gaya ya follow-up
@@ -1943,6 +2049,12 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/report/monthly":
                 if not self.require_doctor(sess): return
                 return self.send_json({"monthly": monthly_report(conn, hid)})
+            if path == "/api/import/template.csv":
+                if not self.require_doctor(sess): return
+                return self.send_bytes(("\ufeff" + IMPORT_TEMPLATE_CSV).encode("utf-8"),
+                    "text/csv; charset=utf-8", cache_control="private, no-store",
+                    extra_headers=[("Content-Disposition",
+                                    'attachment; filename="voice-ai-care-import-template.csv"')])
             if path == "/api/export/patients.csv":
                 if not self.require_doctor(sess): return
                 want_archived = parse_qs(parsed.query).get("archived",[""])[0] == "1"
@@ -2203,6 +2315,68 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"ok":True},cookie="vc_token=; Path=/; Max-Age=0")
             if not sess: return self.send_json({"error":"Not logged in"},401)
             hid = sess["hospital_pk"]; who = sess["who"]
+            if path == "/api/patients/import":
+                if not self.require_doctor(sess): return
+                csv_text = body.get("csv_text")
+                if not isinstance(csv_text, str) or not csv_text.strip():
+                    return self.send_json({"error":"CSV file chunein — file khaali lag rahi hai."},400)
+                if len(csv_text.encode("utf-8")) > 2 * 1024 * 1024:
+                    return self.send_json({"error":"File bahut badi hai (max 2 MB). Chhoti file me baant kar import karein."},400)
+                dry_run = bool(body.get("dry_run"))
+                parsed = parse_import_rows(csv_text, bool(body.get("consent_confirmed")))
+                if parsed["total"] > 1000:
+                    return self.send_json({"error":f"Ek baar me max 1000 patient import hote hain — "
+                        f"is file me {parsed['total']} row hain. File baant kar import karein."},400)
+                if not dry_run:
+                    conn.execute("BEGIN IMMEDIATE")
+                existing = [dict(r) for r in conn.execute(
+                    "SELECT name,age,gender,mobile,patient_id FROM patients "
+                    "WHERE hospital_pk=? AND COALESCE(archived,0)=0", (hid,))]
+                ready, duplicates, added = [], [], []
+                seen = list(existing)
+                for cand in parsed["candidates"]:
+                    clean = cand["clean"]
+                    dup = import_duplicate_reason(clean, seen)
+                    if dup:
+                        duplicates.append({"row": cand["row"], "name": clean["name"],
+                            "existing_patient_id": dup.get("patient_id") or "",
+                            "reason": "Same mobile wala patient pehle se hai — skip hoga."})
+                        continue
+                    ready.append(cand)
+                    seen.append({"name": clean["name"], "age": clean["age"],
+                                 "gender": clean["gender"], "mobile": clean["mobile"],
+                                 "patient_id": ""})
+                if not dry_run:
+                    for cand in ready:
+                        clean = cand["clean"]
+                        fu = (now_dt() + timedelta(days=clean["followup_days"])
+                              ).strftime("%Y-%m-%dT10:00")
+                        pid = make_patient_id(conn, hid, clean["name"],
+                                              clean["age"], clean["gender"])
+                        conn.execute("""INSERT INTO patients(hospital_pk,patient_id,name,age,gender,mobile,disease,medicine_times,medicine_end,
+                          language,followup_days,followup_at,weight,height,address,consent,report_name,created_by,created_at)
+                          VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,?,?,?)""",
+                          (hid, pid, clean["name"], clean["age"], clean["gender"],
+                           clean["mobile"], clean["disease"],
+                           json.dumps(clean["medicine_times"]), clean["medicine_end"],
+                           clean["language"], clean["followup_days"], fu,
+                           "", "", "", "", who, now_iso()))
+                        ppk = conn.execute("SELECT last_insert_rowid() r").fetchone()["r"]
+                        schedule_patient_auto(conn, ppk)
+                        added.append({"row": cand["row"], "patient_id": pid,
+                                      "name": clean["name"]})
+                    log_activity(conn, hid, who,
+                                 f"Imported {len(added)} patients, skipped "
+                                 f"{len(duplicates) + len(parsed['errors'])} "
+                                 f"(duplicate {len(duplicates)}, galat row {len(parsed['errors'])})",
+                                 sess=sess)
+                    conn.commit()
+                    invalidate_dashboard(hid)
+                return self.send_json({"ok": True, "dry_run": dry_run,
+                    "total": parsed["total"], "ready": len(ready),
+                    "added": len(added), "added_patients": added,
+                    "skipped_duplicates": len(duplicates),
+                    "duplicates": duplicates, "errors": parsed["errors"]})
             if path == "/api/patients":
                 if sess["role"]!="Doctor": return self.send_json({"error":"Doctor only"},403)
                 if not body.get("consent"): return self.send_json({"error":"Please tick: Patient agreed to receive WhatsApp messages."},400)
@@ -3453,7 +3627,19 @@ body.light.inapp .sidetoggle{background:#fff;color:#6D28D9}
   <!-- PATIENTS (split view: list left, details right — details show on click) -->
   <section id="page-patients" class="page hidden">
     <div class="pagehead"><div><span class="eyebrow">Patients</span><h2>Patients</h2><p>Patient list on the left. Click any patient — full details open on the right.</p></div>
-    <div id="addPatBtnWrap"><a class="btn alt" id="exportCsvBtn" href="/api/export/patients.csv">Download Excel/CSV</a><button class="btn green" onclick="showPage('addpatient')">+ Add New Patient</button></div></div>
+    <div id="addPatBtnWrap"><a class="btn alt" id="exportCsvBtn" href="/api/export/patients.csv">Download Excel/CSV</a><button class="btn alt" onclick="toggleImport()">Import Patients</button><button class="btn green" onclick="showPage('addpatient')">+ Add New Patient</button></div></div>
+    <div class="glass card hidden" id="importPanel"><h3>Import Patients (Excel/CSV)</h3>
+      <p class="muted small">Purane patient ek saath add karein. Pehle template download karke bharein, phir file chunein — pehle <b>preview</b> dikhega (kuch save nahi hoga), confirm karne par hi asal import hoga. Ek baar me max 1000 patient.</p>
+      <a class="btn small alt" href="/api/import/template.csv">Download Template CSV</a>
+      <div class="fgrid" style="margin-top:10px">
+        <div><label>CSV file chunein</label><input type="file" id="importFile" accept=".csv,text/csv"></div>
+      </div>
+      <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="importConsent" style="width:auto"> In sab patient ne message ke liye haan kaha hai</label>
+      <button class="btn" onclick="previewImport()">Preview Dekho</button>
+      <button class="btn green hidden" id="importConfirmBtn" onclick="confirmImport()">Confirm Import</button>
+      <div class="ok" id="importOk"></div><div class="err" id="importErr"></div>
+      <div id="importResult" class="muted small" style="margin-top:10px"></div>
+    </div>
     <div class="split">
       <div class="glass plist-panel" id="patientListPanel">
         <label>Search (Patient ID / Name / Mobile / Disease)</label>
@@ -3807,6 +3993,7 @@ async function enterApp(){
   if(ME.role!=='Doctor'){
     // Staff: search-only view — no dashboard, no patient list.
     let ab=$('addPatBtnWrap');if(ab)ab.classList.add('hidden');
+    let ip=$('importPanel');if(ip)ip.classList.add('hidden');
     let at=$('archivedToggleWrap');if(at)at.classList.add('hidden');
     let ph2=document.querySelector('#page-patients .pagehead h2');if(ph2)ph2.textContent='Search Patient';
     let pp2=document.querySelector('#page-patients .pagehead p');if(pp2)pp2.textContent='Search by Patient ID, name or mobile. Click a patient to view, update or upload a report.';
@@ -3889,6 +4076,44 @@ function alertHtml(a){
 }
 async function loadAlerts(){let d=await api('/api/alerts');updateAlertBadge(d.alerts.filter(a=>!a.resolved).length);$('alertPageList').innerHTML=d.alerts.length?d.alerts.map(alertHtml).join(''):'<div class="empty"><b>No alerts</b>All good — nothing needs attention.</div>'}
 async function resolveAlert(id){await api('/api/alerts/'+id+'/resolve','POST',{});loadAlerts();loadDash()}
+/* ---------- Patient Import ---------- */
+let IMPORT_TEXT='';
+function toggleImport(){$('importPanel').classList.toggle('hidden')}
+async function readImportFile(){
+  let f=$('importFile')&&$('importFile').files?$('importFile').files[0]:null;
+  if(!f)throw new Error('Pehle CSV file chunein.');
+  if(f.size>2*1024*1024)throw new Error('File bahut badi hai (max 2 MB).');
+  return await f.text();
+}
+function importSummary(d,dry){
+  let h='<b>'+(dry?'Preview (abhi kuch save nahi hua)':'Import ho gaya')+':</b> kul '+d.total+' row, '
+    +(dry?d.ready+' patient add hone ke liye taiyaar':d.added+' patient add hue')
+    +', '+d.skipped_duplicates+' duplicate skip, '+d.errors.length+' galat row.';
+  if(d.duplicates&&d.duplicates.length)h+='<br>Duplicate: '+d.duplicates.map(x=>'Row '+x.row+' '+esc(x.name)+(x.existing_patient_id?' ('+esc(x.existing_patient_id)+')':'')).join(', ');
+  if(d.errors&&d.errors.length)h+='<br>Galat row: '+d.errors.map(x=>'Row '+x.row+': '+esc(x.error)).join('<br>');
+  if(!dry&&d.added_patients&&d.added_patients.length)h+='<br>Add hue: '+d.added_patients.map(x=>esc(x.name)+' ('+esc(x.patient_id)+')').join(', ');
+  return h;
+}
+async function previewImport(){
+  err('importErr','');okbox('importOk','');$('importResult').innerHTML='';
+  try{
+    IMPORT_TEXT=await readImportFile();
+    let d=await api('/api/patients/import','POST',{csv_text:IMPORT_TEXT,dry_run:true,consent_confirmed:$('importConsent').checked});
+    $('importResult').innerHTML=importSummary(d,true);
+    $('importConfirmBtn').classList.toggle('hidden',d.ready===0);
+  }catch(e){err('importErr',e.message)}
+}
+async function confirmImport(){
+  err('importErr','');okbox('importOk','');
+  try{
+    if(!IMPORT_TEXT)IMPORT_TEXT=await readImportFile();
+    let d=await api('/api/patients/import','POST',{csv_text:IMPORT_TEXT,dry_run:false,consent_confirmed:$('importConsent').checked});
+    $('importResult').innerHTML=importSummary(d,false);
+    $('importConfirmBtn').classList.add('hidden');
+    okbox('importOk',d.added+' patient import ho gaye.');
+    loadPatients();loadDash();
+  }catch(e){err('importErr',e.message)}
+}
 /* ---------- Patients ---------- */
 async function selectPatient(id){
   SELECTED_ID=id;
