@@ -3649,7 +3649,7 @@ MANIFEST = json.dumps({
 })
 
 SERVICE_WORKER = """
-const CACHE = 'voice-ai-care-v3';
+const CACHE = 'voice-ai-care-v4';
 const SHELL = ['/', '/manifest.json', '/icon-192.png', '/icon-512.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL))); self.skipWaiting(); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k))))); self.clients.claim(); });
@@ -4598,7 +4598,7 @@ async function api(path,method='GET',body){
   let opt={method,headers:{'Content-Type':'application/json'}};
   if(body) opt.body=JSON.stringify(body);
   let r=await fetch(path,opt); let d={}; try{d=await r.json()}catch(e){}
-  if(r.status===401&&path.indexOf('/api/login/')!==0&&path.indexOf('/api/forgot/')!==0&&path!=='/api/register'&&path!=='/api/status'){location.reload();throw new Error('Session ended. Please login again.')}
+  if(r.status===401&&path.indexOf('/api/login/')!==0&&path.indexOf('/api/forgot/')!==0&&path!=='/api/register'&&path!=='/api/status'&&path!=='/api/me'){location.reload();throw new Error('Session ended. Please login again.')}
   if(!r.ok){let e=new Error(d.error||'Something went wrong');e.status=r.status;e.data=d;throw e} return d;
 }
 const EYE_ON='<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-6.5 10-6.5S22 12 22 12s-3.5 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
