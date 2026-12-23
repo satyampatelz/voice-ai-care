@@ -3720,7 +3720,7 @@ MANIFEST = json.dumps({
 })
 
 SERVICE_WORKER = """
-const CACHE = 'voice-ai-care-v4';
+const CACHE = 'voice-ai-care-v5';
 const SHELL = ['/', '/manifest.json', '/icon-192.png', '/icon-512.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL))); self.skipWaiting(); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k))))); self.clients.claim(); });
@@ -3886,7 +3886,7 @@ body.side-mini .whoMini{display:grid;place-items:center;width:42px;height:42px;b
 @keyframes marq{from{transform:translateX(0)}to{transform:translateX(-50%)}}
 .grid{display:grid;gap:28px}
 .g4{grid-template-columns:repeat(auto-fit,minmax(205px,1fr))}
-.g6{grid-template-columns:repeat(6,minmax(0,1fr));gap:18px}
+.g6{grid-template-columns:repeat(5,minmax(0,1fr));gap:18px}
 .g6 .stat{min-width:0;padding:26px 20px;min-height:150px}
 .g6 .stat-num{font-size:44px;top:14px;right:16px}
 .g6 .stat b{font-size:38px}
@@ -4147,7 +4147,7 @@ body.glfx .hero-card.silk::before,body.glfx .hero-card.silk::after{display:block
 
 /* ===== v5 wapas + profit/worklist (login ke baad hi; default dark same) ===== */
 .topbar{display:flex;gap:14px;align-items:flex-start;justify-content:space-between;margin:0 0 26px;position:relative;z-index:40}
-.gsearch{position:relative;flex:1;max-width:560px}
+.gsearch{position:relative;flex:1;min-width:0;max-width:560px}
 .gsearch input{margin:0}
 .gresults{position:absolute;left:0;right:0;top:calc(100% + 8px);background:var(--panel);border:1px solid var(--line2);border-radius:16px;box-shadow:0 24px 60px rgba(0,0,0,.5);overflow:hidden;z-index:80}
 .gresults button{display:flex;gap:10px;align-items:center;width:100%;text-align:left;background:transparent;border:0;border-bottom:1px solid var(--line);color:var(--ink);padding:13px 16px;cursor:pointer;font-family:var(--sans);font-size:15px}
@@ -4193,6 +4193,45 @@ body.light.inapp .gresults{box-shadow:0 24px 60px rgba(30,35,70,.22)}
 body.light.inapp .skeleton{background:linear-gradient(90deg,rgba(20,24,40,.07) 25%,rgba(20,24,40,.16) 50%,rgba(20,24,40,.07) 75%);background-size:200% 100%}
 body.light.inapp .sidetoggle{background:#fff;color:#6D28D9}
 @media(max-width:900px){.topbar{margin-bottom:18px}.gsearch{max-width:none}.main{padding-top:26px}}
+
+/* ===== Reel-style dashboard additions (dark premium, same places) ===== */
+.welcome-line{font-size:15px;font-weight:650;letter-spacing:.01em;color:#EDE9FE;margin:10px 0 2px;position:relative;z-index:1}
+.top-actions{display:flex;gap:10px;align-items:center;flex:0 0 auto}
+.bellbtn{position:relative;width:48px;height:48px;border-radius:50%;border:1px solid var(--line2);background:var(--panel);color:var(--ink);cursor:pointer;display:grid;place-items:center}
+.bellbtn .bellbadge{position:absolute;top:6px;right:6px;min-width:18px;height:18px;border-radius:999px;background:#F43F5E;color:#fff;font-size:11px;font-weight:800;display:grid;place-items:center;padding:0 4px}
+.avatarbtn{width:48px;height:48px;border-radius:50%;border:0;cursor:pointer;color:#fff;font-weight:800;font-size:17px;background:linear-gradient(145deg,#7C3AED,#0D9488);display:grid;place-items:center}
+.stat-icon{position:relative;z-index:1;width:42px;height:42px;border-radius:13px;display:grid;place-items:center;margin-bottom:14px;background:rgba(168,85,247,.16);color:#C084FC}
+.s-teal .stat-icon{background:rgba(45,212,191,.14);color:#5EEAD4}
+.s-blue .stat-icon{background:rgba(96,165,250,.14);color:#93C5FD}
+.s-cyan .stat-icon{background:rgba(103,232,249,.12);color:#67E8F9}
+.s-orange .stat-icon{background:rgba(251,191,36,.13);color:#FBBF24}
+.s-pink .stat-icon{background:rgba(244,63,94,.14);color:#FB7185}
+.stat .trend{position:relative;z-index:1;margin-top:7px;font-size:12px;font-weight:650;letter-spacing:.01em;text-transform:none;color:var(--muted)}
+.stat .trend b{display:inline;font-size:12px;color:#34D399}
+.stat .trend.down b{color:#FB7185}
+.stat .trend.flat b{color:var(--muted)}
+.dash-charts{display:grid;grid-template-columns:2fr 1fr;gap:28px;margin:28px 0}
+.dash-charts .card{margin:0}
+.chart-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
+.chart-pill{flex:0 0 auto;font-size:11px;font-weight:750;letter-spacing:.08em;text-transform:uppercase;color:#C084FC;background:rgba(168,85,247,.16);border-radius:999px;padding:6px 12px}
+canvas.vchart{width:100%;height:230px;display:block}
+.donut-wrap{display:flex;flex-direction:column;align-items:center;gap:16px}
+canvas.donut{width:190px;height:190px;display:block}
+.donut-legend{width:100%;display:grid;gap:9px;font-size:14px}
+.donut-legend div{display:flex;align-items:center;gap:9px}
+.donut-legend i{width:11px;height:11px;border-radius:50%;flex:0 0 auto}
+.donut-legend b{margin-left:auto;font-size:15px}
+body.light.inapp .welcome-line{color:#EDE9FE}
+body.light.inapp .stat .trend b{color:#0F766E}
+body.light.inapp .stat .trend.down b{color:#BE123C}
+body.light.inapp .chart-pill{color:#6D28D9;background:rgba(124,58,237,.12)}
+@media(max-width:900px){
+ .dash-charts{grid-template-columns:1fr;gap:16px;margin:16px 0}
+ canvas.vchart{height:190px}
+ .stat-icon{width:36px;height:36px;margin-bottom:10px}
+ .bellbtn,.avatarbtn{width:44px;height:44px}
+}
+@media(hover:none){.stat:hover,.glass.card:hover{transform:none}}
 @media print{
  body{background:#fff!important;color:#000!important}
  .side,.bottomnav,.topbar,.marquee,.blob,.btn,.ptabs,.sidetoggle,#callModalRoot{display:none!important}
@@ -4319,18 +4358,22 @@ body.light.inapp .sidetoggle{background:#fff;color:#6D28D9}
       <input id="globalSearch" placeholder="Search patient — name, ID or mobile (Ctrl+K)" autocomplete="off">
       <div id="globalResults" class="gresults hidden"></div>
     </div>
-    <button class="themebtn" id="themeBtn" onclick="toggleTheme()" title="Light / dark theme" aria-label="Light or dark theme">☀</button>
+    <div class="top-actions"><button class="bellbtn" onclick="showPage('alerts')" title="Alerts" aria-label="Alerts"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg><span class="bellbadge hidden" id="bellBadge">0</span></button><button class="themebtn" id="themeBtn" onclick="toggleTheme()" title="Light / dark theme" aria-label="Light or dark theme">☀</button><button class="avatarbtn" id="topAvatar" onclick="showPage('settings')" title="Hospital profile" aria-label="Hospital profile">H</button></div>
   </div>
   <!-- DASHBOARD -->
   <section id="page-dashboard" class="page">
-    <div class="hero-card silk"><span class="eyebrow violet" style="position:relative;z-index:1">Dashboard · Today</span><div class="hero-namewrap"><div class="hosp-mono" aria-hidden="true"><img id="hospLogo" class="hosp-logo hidden" alt="Hospital logo"><span id="hospMonoTxt">H</span></div><h3 id="hospName">Hospital</h3></div><div class="hero-rule"></div><div class="hero-chips" id="hospChips"></div><p class="small hero-tag" style="opacity:.9">Today at a glance — WhatsApp/SMS messages, follow-ups and alerts.</p></div>
+    <div class="hero-card silk"><span class="eyebrow violet" style="position:relative;z-index:1">Dashboard · Today</span><div class="welcome-line">Welcome back 👋</div><div class="hero-namewrap"><div class="hosp-mono" aria-hidden="true"><img id="hospLogo" class="hosp-logo hidden" alt="Hospital logo"><span id="hospMonoTxt">H</span></div><h3 id="hospName">Hospital</h3></div><div class="hero-rule"></div><div class="hero-chips" id="hospChips"></div><p class="small hero-tag" style="opacity:.9">Today at a glance — WhatsApp/SMS messages, follow-ups and alerts.</p></div>
     <div class="marquee"><div class="marquee-track">Medicine Reminders &nbsp;·&nbsp; Follow-up Care &nbsp;·&nbsp; Report Alerts &nbsp;·&nbsp; WhatsApp/SMS Reminders &nbsp;·&nbsp; Red Alerts Only When Needed &nbsp;·&nbsp; Medicine Reminders &nbsp;·&nbsp; Follow-up Care &nbsp;·&nbsp; Report Alerts &nbsp;·&nbsp; WhatsApp/SMS Reminders &nbsp;·&nbsp; Red Alerts Only When Needed &nbsp;·&nbsp;</div></div>
-    <div class="grid g6" style="margin-top:18px;grid-template-columns:repeat(5,minmax(0,1fr))">
-      <div class="stat s-teal clickable" title="Open Patients" onclick="showPage('patients')"><i class="stat-num">01</i><b id="stPatients">0</b><span>Total Patients</span></div>
-      <div class="stat s-blue clickable" title="Open Messages" onclick="showPage('messages')"><i class="stat-num">02</i><b id="stMsg">0</b><span>Messages Today</span></div>
-      <div class="stat s-cyan clickable" title="Open Messages" onclick="showPage('messages')"><i class="stat-num">03</i><b id="stReplies">0</b><span>Patient Replies Today</span></div>
-      <div class="stat s-orange clickable" title="Open Patients" onclick="showPage('patients')"><i class="stat-num">04</i><b id="stFu">0</b><span>Follow-ups Today</span></div>
-      <div class="stat s-pink clickable" title="Open Alerts" onclick="showPage('alerts')"><i class="stat-num">05</i><b id="stAlert">0</b><span>Active Red Alerts</span></div>
+    <div class="grid g6" style="margin-top:18px">
+      <div class="stat s-teal clickable" title="Open Patients" onclick="showPage('patients')"><i class="stat-num">01</i><span class="stat-icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8"/></svg></span><b id="stPatients">0</b><span>Total Patients</span><div class="trend" id="trendPatients"></div></div>
+      <div class="stat s-blue clickable" title="Open Messages" onclick="showPage('messages')"><i class="stat-num">02</i><span class="stat-icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2 11 13M22 2l-7 20-4-9-9-4 20-7z"/></svg></span><b id="stMsg">0</b><span>Messages Today</span><div class="trend" id="trendMsg"></div></div>
+      <div class="stat s-cyan clickable" title="Open Messages" onclick="showPage('messages')"><i class="stat-num">03</i><span class="stat-icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg></span><b id="stReplies">0</b><span>Patient Replies Today</span><div class="trend" id="trendReplies"></div></div>
+      <div class="stat s-orange clickable" title="Open Patients" onclick="showPage('patients')"><i class="stat-num">04</i><span class="stat-icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg></span><b id="stFu">0</b><span>Follow-ups Today</span><div class="trend" id="trendFu"></div></div>
+      <div class="stat s-pink clickable" title="Open Alerts" onclick="showPage('alerts')"><i class="stat-num">05</i><span class="stat-icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg></span><b id="stAlert">0</b><span>Active Red Alerts</span><div class="trend" id="trendAlert"></div></div>
+    </div>
+    <div class="dash-charts">
+      <div class="glass card"><div class="chart-head"><div><span class="eyebrow">This Week</span><h3 style="margin-bottom:4px">Patient Visits</h3><p class="muted small" style="margin:0">Follow-up visits (Aaya) — last 7 days</p></div><span class="chart-pill">This Week</span></div><canvas class="vchart" id="visitsCanvas" width="720" height="260"></canvas></div>
+      <div class="glass card"><div class="chart-head"><div><span class="eyebrow">This Month</span><h3 style="margin-bottom:4px">Follow-up Status</h3><p class="muted small" style="margin:0">Aaya / nahi aaya / pending</p></div></div><div class="donut-wrap"><canvas class="donut" id="donutCanvas" width="220" height="220"></canvas><div class="donut-legend" id="donutLegend"></div></div></div>
     </div>
     <div class="glass card"><span class="eyebrow">Aaj Ka Kaam</span><h3>Today's Work</h3>
       <h4>Follow-up Today</h4><div id="todayFuList">—</div>
@@ -4700,7 +4743,7 @@ function buildNav(){
   $('sideNav').innerHTML=items.map(n=>'<button class="navbtn" data-nav="'+n[0]+'" data-tip="'+esc(n[1])+'" onclick="showPage(\''+n[0]+'\')">'+icon(n[2])+esc(n[1])+(n[0]==='alerts'?'<span class="navbadge hidden" id="alertBadge">0</span>':'')+'</button>').join('');
   $('bottomNav').innerHTML=items.map(n=>'<button data-nav="'+n[0]+'" onclick="showPage(\''+n[0]+'\')">'+icon(n[2],22)+'<span class="bnlabel">'+esc(n[1])+'</span>'+(n[0]==='alerts'?'<span class="bnbadge hidden" id="alertBadgeB">0</span>':'')+'</button>').join('')+'<button onclick="logout()">'+icon('M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9',22)+'<span class="bnlabel">Logout</span></button>';
 }
-function updateAlertBadge(n){['alertBadge','alertBadgeB'].forEach(id=>{let b=$(id);if(!b)return;b.textContent=n;b.classList.toggle('hidden',!n)})}
+function updateAlertBadge(n){['alertBadge','alertBadgeB','bellBadge'].forEach(id=>{let b=$(id);if(!b)return;b.textContent=n;b.classList.toggle('hidden',!n)})}
 function updateSideToggle(){let b=$('sideToggle');if(b)b.setAttribute('aria-label',document.body.classList.contains('side-mini')?'Expand menu':'Collapse menu')}
 function toggleSide(){document.body.classList.toggle('side-mini');try{localStorage.setItem('vacSideMini',document.body.classList.contains('side-mini')?'1':'0')}catch(e){}updateSideToggle()}
 
@@ -4713,11 +4756,12 @@ function toggleTheme(){
   let light=!document.body.classList.contains('light');
   try{localStorage.setItem('vacTheme',light?'light':'dark')}catch(e){}
   applyTheme();
+  if(window._lastDash){drawVisits(window._lastDash.visits_chart||[]);drawDonut(window._lastDash.followup_status||{})}
 }
 function applyHospital(){
   if(!ME||!ME.hospital)return;
   let hn=ME.hospital.name||'Hospital';
-  let nameEl=$('hospName');if(nameEl){nameEl.textContent=hn;nameEl.dataset.text=hn}
+  let nameEl=$('hospName');if(nameEl){nameEl.textContent=hn;nameEl.dataset.text=hn}let av=$('topAvatar');if(av)av.textContent=(hn.trim()[0]||'H').toUpperCase();
   let mono=$('hospMonoTxt');if(mono)mono.textContent=hn.split(/\s+/).filter(Boolean).slice(0,2).map(w=>w[0].toUpperCase()).join('')||'H';
   let logo=ME.hospital.logo_url||'';
   let img=$('hospLogo');if(img){img.src=logo;img.classList.toggle('hidden',!logo)}
@@ -4852,6 +4896,66 @@ async function loadDash(){
   let s=await api('/api/summaries');
   $('summaryList').innerHTML=s.summaries.length?s.summaries.map(x=>'<div class="titem">'+esc(x.text)+'<br><small class="muted">'+esc(x.created_at)+'</small></div>').join(''):'No summaries yet.';
   drawChart(d.chart||[]);
+  if(d.trends){setTrend('trendPatients',d.trends.patients);setTrend('trendMsg',d.trends.messages);setTrend('trendReplies',d.trends.replies);setTrend('trendFu',d.trends.followups)}
+  let ta=$('trendAlert');if(ta){ta.innerHTML=d.active_alerts?'<b>● Needs attention</b>':'<b>All clear</b>';ta.className='trend'+(d.active_alerts?' down':' flat')}
+  window._lastDash=d;drawVisits(d.visits_chart||[]);drawDonut(d.followup_status||{});
+}
+
+function trendHtml(t){
+  if(!t)return '';
+  if(t.pct===null||t.pct===undefined)return '<b>New</b> '+esc(t.label||'');
+  let arrow=t.pct>0?'↑':(t.pct<0?'↓':'→');
+  let sign=t.pct>0?'+':'';
+  return '<b>'+arrow+' '+sign+t.pct+'%</b> '+esc(t.label||'');
+}
+function setTrend(id,t){
+  let el=$(id);if(!el)return;
+  el.innerHTML=trendHtml(t);
+  el.className='trend'+((t&&t.pct<0)?' down':((!t||t.pct===0)?' flat':''));
+}
+function drawVisits(data){
+  let cv=$('visitsCanvas');if(!cv)return;let ctx=cv.getContext('2d');
+  let W=cv.width,H=cv.height,padL=34,padR=16,padT=18,padB=34;
+  ctx.clearRect(0,0,W,H);
+  let light=document.body.classList.contains('light');
+  let max=Math.max(1,...data.map(x=>x.count));
+  let X=i=>padL+(W-padL-padR)*(data.length<2?0:i/(data.length-1));
+  let Y=v=>H-padB-(H-padT-padB)*(v/max);
+  ctx.strokeStyle=light?'rgba(20,24,40,.12)':'rgba(255,255,255,.10)';ctx.lineWidth=1;
+  for(let g=0;g<4;g++){let y=padT+(H-padT-padB)*g/3;ctx.beginPath();ctx.moveTo(padL,y);ctx.lineTo(W-padR,y);ctx.stroke()}
+  ctx.font='12px system-ui';ctx.textAlign='center';
+  data.forEach((x,i)=>{ctx.fillStyle=light?'#565E73':'#94949B';ctx.fillText(x.day,X(i),H-12);
+    ctx.fillStyle=light?'#171923':'#EDEDF2';ctx.font='bold 12px system-ui';ctx.fillText(x.count,X(i),Y(x.count)-10);ctx.font='12px system-ui'});
+  if(!data.length)return;
+  // smooth curve through points (quadratic midpoints), area fill under
+  let pts=data.map((x,i)=>[X(i),Y(x.count)]);
+  let path=()=>{ctx.beginPath();ctx.moveTo(pts[0][0],pts[0][1]);
+    for(let i=1;i<pts.length-1;i++){let mx=(pts[i][0]+pts[i+1][0])/2,my=(pts[i][1]+pts[i+1][1])/2;ctx.quadraticCurveTo(pts[i][0],pts[i][1],mx,my)}
+    if(pts.length>1)ctx.lineTo(pts[pts.length-1][0],pts[pts.length-1][1])};
+  path();ctx.lineTo(pts[pts.length-1][0],H-padB);ctx.lineTo(pts[0][0],H-padB);ctx.closePath();
+  let ag=ctx.createLinearGradient(0,padT,0,H-padB);ag.addColorStop(0,'rgba(168,85,247,.38)');ag.addColorStop(1,'rgba(45,212,191,.02)');
+  ctx.fillStyle=ag;ctx.fill();
+  path();let lg=ctx.createLinearGradient(padL,0,W-padR,0);lg.addColorStop(0,'#2DD4BF');lg.addColorStop(1,'#A855F7');
+  ctx.strokeStyle=lg;ctx.lineWidth=3;ctx.lineJoin='round';ctx.lineCap='round';ctx.stroke();
+  let last=pts[pts.length-1];ctx.beginPath();ctx.arc(last[0],last[1],5,0,7);ctx.fillStyle='#A855F7';ctx.fill();
+  ctx.lineWidth=2;ctx.strokeStyle=light?'#fff':'#0D0D10';ctx.stroke();
+}
+function drawDonut(st){
+  let cv=$('donutCanvas');if(!cv)return;let ctx=cv.getContext('2d');
+  let W=cv.width,H=cv.height,cx=W/2,cy=H/2,R=88,lw=26;
+  ctx.clearRect(0,0,W,H);
+  let light=document.body.classList.contains('light');
+  let parts=[[st.visited||0,'#A855F7','Visited (Aaya)'],[st.missed||0,'#F59E0B','Missed (Nahi aaya)'],[st.pending||0,light?'#C9D1E3':'#3F3F46','Pending']];
+  let total=parts.reduce((a,p)=>a+p[0],0);
+  ctx.lineWidth=lw;ctx.lineCap='butt';
+  if(!total){ctx.beginPath();ctx.arc(cx,cy,R,0,7);ctx.strokeStyle=light?'#E1E5F0':'#26262E';ctx.stroke()}
+  else{let a=-Math.PI/2;parts.forEach(p=>{if(!p[0])return;let sweep=p[0]/total*Math.PI*2;
+    ctx.beginPath();ctx.arc(cx,cy,R,a+0.02,a+sweep-0.02);ctx.strokeStyle=p[1];ctx.stroke();a+=sweep})}
+  ctx.textAlign='center';ctx.fillStyle=light?'#171923':'#FFFFFF';ctx.font='bold 40px system-ui';
+  ctx.fillText(total,cx,cy+6);
+  ctx.fillStyle=light?'#565E73':'#94949B';ctx.font='13px system-ui';ctx.fillText('follow-ups',cx,cy+28);
+  let lg=$('donutLegend');
+  if(lg)lg.innerHTML=parts.map(p=>'<div><i style="background:'+p[1]+'"></i>'+p[2]+'<b>'+p[0]+'</b></div>').join('');
 }
 function drawChart(data){
   let cv=$('chartCanvas');if(!cv)return;let ctx=cv.getContext('2d');ctx.clearRect(0,0,cv.width,cv.height);
