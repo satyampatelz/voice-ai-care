@@ -617,3 +617,77 @@ class VoiceHookTests(unittest.TestCase):
         self.assertIsNone(app._voice_cmd_parts("rm -rf /"))
         self.assertIsNone(app._voice_cmd_parts("python3 evil.py"))
         self.assertIsNone(app._voice_cmd_parts(""))
+
+
+class DashboardExtrasTests(unittest.TestCase):
+    def test_pct_change(self):
+        self.assertEqual(app.pct_change(110, 100), 10.0)
+        self.assertEqual(app.pct_change(90, 100), -10.0)
+        self.assertEqual(app.pct_change(0, 0), 0.0)
+        self.assertIsNone(app.pct_change(5, 0))  # naya data, jhootha % nahi
+
+    def _conn(self):
+        conn = sqlite3.connect(":memory:")
+        conn.row_factory = sqlite3.Row
+        conn.executescript(
+            "CREATE TABLE patients(id INTEGER PRIMARY KEY, hospital_pk INT,"
+            " archived INT DEFAULT 0, followup_at TEXT, created_at TEXT);"
+            "CREATE TABLE messages(id INTEGER PRIMARY KEY, hospital_pk INT,"
+            " scheduled_at TEXT);"
+            "CREATE TABLE summaries(id INTEGER PRIMARY KEY, hospital_pk INT,"
+            " created_at TEXT);"
+            "CREATE TABLE visits(id INTEGER PRIMARY KEY, hospital_pk INT,"
+            " outcome TEXT, visit_date TEXT);")
+        return conn
+
+    def test_extras_real_data_and_tenant_scope(self):
+        from datetime import date, timedelta
+        conn = self._conn()
+        today = date(2026, 12, 23)
+        yday = (today - timedelta(days=1)).isoformat()
+        # Hospital 1: mahine se pehle 10 patient, is mahine 2 naye = +20%
+        for i in range(10):
+            conn.execute("INSERT INTO patients(hospital_pk,created_at) VALUES(1,'2026-11-01')")
+        for i in range(2):
+            conn.execute("INSERT INTO patients(hospital_pk,created_at,followup_at)"
+                         " VALUES(1,'2026-12-02',?)", (today.isoformat(),))
+        conn.execute("INSERT INTO patients(hospital_pk,created_at,followup_at)"
+                     " VALUES(1,'2026-11-01',?)", (yday,))
+        # Messages: aaj 3, kal 2 = +50%; dusre hospital ka data na gine
+        for _ in range(3):
+            conn.execute("INSERT INTO messages(hospital_pk,scheduled_at) VALUES(1,?)",
+                         (today.isoformat(),))
+        for _ in range(2):
+            conn.execute("INSERT INTO messages(hospital_pk,scheduled_at) VALUES(1,?)",
+                         (yday,))
+        for _ in range(9):
+            conn.execute("INSERT INTO messages(hospital_pk,scheduled_at) VALUES(2,?)",
+                         (today.isoformat(),))
+        # Visits: aaj 2 Aaya, kal 1 Aaya, 1 Nahi aaya (chart me nahi)
+        for _ in range(2):
+            conn.execute("INSERT INTO visits(hospital_pk,outcome,visit_date)"
+                         " VALUES(1,'Aaya',?)", (today.isoformat(),))
+        conn.execute("INSERT INTO visits(hospital_pk,outcome,visit_date)"
+                     " VALUES(1,'Aaya',?)", (yday,))
+        conn.execute("INSERT INTO visits(hospital_pk,outcome,visit_date)"
+                     " VALUES(1,'Nahi aaya',?)", (today.isoformat(),))
+        conn.execute("INSERT INTO visits(hospital_pk,outcome,visit_date)"
+                     " VALUES(2,'Aaya',?)", (today.isoformat(),))
+        monthly = {"followup_aaya": 3, "followup_nahi_aaya": 1, "followup_due": 6}
+        x = app.dashboard_extras(conn, 1, today, monthly)
+        self.assertEqual(x["trends"]["patients"]["pct"], 18.2)  # 11 purane + 2 naye
+        self.assertEqual(x["trends"]["messages"]["pct"], 50.0)
+        self.assertEqual(x["trends"]["followups"]["pct"], 100.0)
+        self.assertEqual(len(x["visits_chart"]), 7)
+        self.assertEqual(x["visits_chart"][-1]["count"], 2)
+        self.assertEqual(x["visits_chart"][-2]["count"], 1)
+        self.assertEqual(x["followup_status"],
+                         {"visited": 3, "missed": 1, "pending": 2, "total": 6})
+
+    def test_extras_zero_data_graceful(self):
+        from datetime import date
+        conn = self._conn()
+        x = app.dashboard_extras(conn, 1, date(2026, 12, 23), {})
+        self.assertEqual(x["trends"]["patients"]["pct"], 0.0)
+        self.assertTrue(all(c["count"] == 0 for c in x["visits_chart"]))
+        self.assertEqual(x["followup_status"]["total"], 0)
