@@ -1196,6 +1196,73 @@ def handle_patient_reply(conn, hid, patient, text, channel, sess=None, who="Syst
                     if serious else "Dhanyavaad, aapka jawab mil gaya hai.")}
 
 
+def pct_change(current, previous):
+    """Pichle period se % badlav. Pichla 0 aur ab kuch hai toh None
+    (UI 'New' dikhayega, jhootha % nahi). Dono 0 toh 0.0."""
+    try:
+        current = float(current or 0); previous = float(previous or 0)
+    except (TypeError, ValueError):
+        return 0.0
+    if previous == 0:
+        return None if current > 0 else 0.0
+    return round((current - previous) / previous * 100.0, 1)
+
+def dashboard_extras(conn, hid, today_d, monthly):
+    """Dashboard ke naye hisse — sab asal DB data, sirf is hospital ka.
+    trends: stat card ke neeche % badlav. visits_chart: pichle 7 din
+    'Aaya' visit. followup_status: is mahine aaya/nahi/pending donut."""
+    def count(sql, params):
+        return conn.execute(sql, params).fetchone()["c"]
+    today = today_d.isoformat()
+    tomorrow = (today_d + timedelta(days=1)).isoformat()
+    yesterday = (today_d - timedelta(days=1)).isoformat()
+    month_start = today_d.replace(day=1).isoformat()
+    patients_before = count(
+        "SELECT COUNT(*) c FROM patients WHERE hospital_pk=? "
+        "AND COALESCE(archived,0)=0 AND created_at<?", (hid, month_start))
+    patients_new = count(
+        "SELECT COUNT(*) c FROM patients WHERE hospital_pk=? "
+        "AND COALESCE(archived,0)=0 AND created_at>=? AND created_at<?",
+        (hid, month_start, tomorrow))
+    def day_count(table, col, day, nxt):
+        return count(f"SELECT COUNT(*) c FROM {table} WHERE hospital_pk=? "
+                     f"AND {col}>=? AND {col}<?", (hid, day, nxt))
+    trends = {
+        "patients": {"pct": pct_change(patients_before + patients_new, patients_before),
+                     "label": "this month"},
+        "messages": {"pct": pct_change(day_count("messages", "scheduled_at", today, tomorrow),
+                                       day_count("messages", "scheduled_at", yesterday, today)),
+                     "label": "vs yesterday"},
+        "replies": {"pct": pct_change(day_count("summaries", "created_at", today, tomorrow),
+                                      day_count("summaries", "created_at", yesterday, today)),
+                    "label": "vs yesterday"},
+        "followups": {"pct": pct_change(
+            count("SELECT COUNT(*) c FROM patients WHERE hospital_pk=? "
+                  "AND COALESCE(archived,0)=0 AND followup_at>=? AND followup_at<?",
+                  (hid, today, tomorrow)),
+            count("SELECT COUNT(*) c FROM patients WHERE hospital_pk=? "
+                  "AND COALESCE(archived,0)=0 AND followup_at>=? AND followup_at<?",
+                  (hid, yesterday, today))), "label": "vs yesterday"},
+    }
+    week_ago = (today_d - timedelta(days=6)).isoformat()
+    vcounts = {r["d"]: r["c"] for r in conn.execute(
+        "SELECT substr(visit_date,1,10) d, COUNT(*) c FROM visits "
+        "WHERE hospital_pk=? AND outcome='Aaya' AND visit_date>=? AND visit_date<? "
+        "GROUP BY d", (hid, week_ago, tomorrow))}
+    visits_chart = []
+    for i in range(6, -1, -1):
+        d = today_d - timedelta(days=i)
+        visits_chart.append({"day": d.strftime("%a"), "date": d.isoformat()[5:],
+                             "count": vcounts.get(d.isoformat(), 0)})
+    visited = (monthly or {}).get("followup_aaya", 0)
+    missed = (monthly or {}).get("followup_nahi_aaya", 0)
+    due = (monthly or {}).get("followup_due", 0)
+    followup_status = {"visited": visited, "missed": missed,
+                       "pending": max(0, due - visited - missed), "total": due}
+    return {"trends": trends, "visits_chart": visits_chart,
+            "followup_status": followup_status}
+
+
 def monthly_report(conn, hid):
     today_d = today_ist()
     start = today_d.replace(day=1).isoformat()
@@ -2548,11 +2615,15 @@ class Handler(BaseHTTPRequestHandler):
                     "r.created_by,r.created_at,p.name AS patient_name FROM reports r "
                     "LEFT JOIN patients p ON p.id=r.patient_pk WHERE r.hospital_pk=? "
                     "ORDER BY r.id DESC LIMIT 10", (hid,))]
+                _monthly = monthly_report(conn, hid)
+                _extras = dashboard_extras(conn, hid, today_d, _monthly)
                 payload = json.dumps({"messages_today":msgs_today,"followups_today":fu_today,
                     "calls_today":calls_today,"alerts":alerts,"active_alerts":active_alerts,
                     "todays_messages":todays,"replies_today":replies,"chart":chart,
                     "today_followups":today_fu,"overdue_followups":overdue_fu,
-                    "recent_reports":recent_reports,"monthly":monthly_report(conn, hid),
+                    "recent_reports":recent_reports,"monthly":_monthly,
+                    "trends":_extras["trends"],"visits_chart":_extras["visits_chart"],
+                    "followup_status":_extras["followup_status"],
                     "patients_total":conn.execute("SELECT COUNT(*) c FROM patients WHERE hospital_pk=? AND COALESCE(archived,0)=0", (hid,)).fetchone()["c"]}).encode()
                 with _DASHBOARD_LOCK:
                     _DASHBOARD_CACHE[hid] = (time.monotonic(), payload)
