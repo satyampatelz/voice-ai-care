@@ -2,6 +2,28 @@
 
 Notable changes to Voice AI Care. Newest first.
 
+## Dark premium dashboard upgrade (23 December 2026)
+
+- Reel-inspired elements added to the existing dark premium dashboard
+  (user approved the dark mockup; white theme was rejected). Login page
+  untouched, every page/menu/button stays in its place, existing
+  animations stay.
+- Stat cards now show an icon and a real % change vs the previous
+  period (patients this month, messages/replies/follow-ups vs
+  yesterday; brand-new data shows "New", never a fake %). Active alerts
+  show "Needs attention" / "All clear".
+- New **Patient Visits** smooth line chart (last 7 days, real "Aaya"
+  visit records) and **Follow-up Status** donut (visited / missed /
+  pending this month, real data). Zero data shows 0 and an empty chart.
+- "Welcome back" line in the hero; bell with alert badge and hospital
+  avatar added beside the existing search/theme buttons. Card hover
+  lift and number count-up kept (light on mobile). Light theme redraws
+  charts in light colours. Mobile stat cards fixed to 2 columns
+  (inline 5-column style was overriding the mobile layout).
+- Dashboard payload extended with `trends`, `visits_chart`,
+  `followup_status` (tenant-scoped, doctor-only as before).
+  Service-worker cache bumped to v5.
+
 ## Sab rakho, default WhatsApp + Free Link Call (15 December 2026)
 
 - User decision "sab rakho, default WhatsApp": all talk routes stay
